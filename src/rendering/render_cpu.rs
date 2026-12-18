@@ -382,7 +382,14 @@ mod tests {
                         // FLIP VERTICALE: la normal map è generata con `dy`
                         // crescente verso il basso e la sprite in GPU la
                         // capovolge. Per leggere la stessa riga serve `1 - v`.
-                        let v_tex = if std::env::var("NORMAL_NOFLIP").is_ok() { v } else { 1.0 - v };
+                        // La shader NON capovolge: textureSample legge il quad
+                        // con v che scende verso l'alto, e la normal map è
+                        // generata con dy crescente in basso. Il "ribaltamento"
+                        // della ny che il commento di create_lightmap nomina è
+                        // proprio questo, e viene compensato là negando la Y
+                        // della luce. Capovolgere qui E negare là = doppia
+                        // negazione (ombra ruotata di 90°).
+                        let v_tex = v;
                         let mut campione_n = sample_bilinear(nrm, tex_size, u, v_tex);
                         // sprite.wgsl (PR #1): divide per il proprio alpha
                         if campione_n[3] > 0.0 {
@@ -650,7 +657,7 @@ mod tests {
             // fisica. Usare anche il trucco della shader negava due volte la Y
             // e ruotava l'ombra di 90° (falce e cono disallineati).
             let lx = luce.pos[0] - world[0];
-            let ly = luce.pos[1] - world[1];
+            let ly = stencil[0] - luce.pos[1];
             let ll = (lx * lx + ly * ly).max(1e-9).sqrt();
             normal_multi = (nd[0] * (lx / ll) + nd[1] * (ly / ll)).max(0.0);
             if std::env::var("PLANET_DEBUG").is_ok() {
@@ -819,7 +826,7 @@ mod tests {
         }
 
         // --- raccordo del bordo --------------------------------------
-        if is_edge {
+        if is_edge && std::env::var("EDGE_OFF").is_err() {
             let lum_surface = (res[0] + res[1] + res[2]) / 3.0;
             let lum_bg = (res_bg[0] + res_bg[1] + res_bg[2]) / 3.0;
             let sky_ratio = if lum_surface < lum_bg {
@@ -983,7 +990,7 @@ mod tests {
         let beta_tex_size = texture_size_for_radius(BETA_RAGGIO);
         let beta_disc = generate_disc_texture(beta_tex_size);
         let beta_tex = beta_disc.data.as_ref().expect("beta").clone();
-        let beta_normal = if NORMALE_SENZA_PREMOLTA.with(|c| c.get()) {
+        let beta_normal = if NORMALE_SENZA_PREMOLTA.with(|c| c.get()) || std::env::var("NORMALE_V217").is_ok() {
             normale_senza_premoltiplicazione(beta_tex_size)
         } else {
             generate_sphere_normal_map(beta_tex_size)
