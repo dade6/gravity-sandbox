@@ -639,20 +639,18 @@ mod tests {
             // alla stella: la falce punta sempre verso la stella, in qualunque
             // posizione. È la differenza dichiarata fra questo renderer e la
             // shader: la replica ha il ramo "pos" (fisico), non "corpo".
-            // RAMO "CORPO" — quello vero della shader (`normal_mode == 2`):
-            //   light_dir = normalize(light.x - pos.x, stencil.r - light.y, 0)
-            // `stencil.r` è la Y MONDO DEL CORPO (prepare.rs passa
-            // `.translation().y` → `SpriteInstance.y` → `in.y` → stencil.x),
-            // quindi la componente verticale è COSTANTE su tutto il disco e
-            // NON speculare fra quadranti. È la formula che produce il difetto
-            // che si vede sul device; la versione "fisica" (pos.y) lo nasconde.
-            // `RAMO_CORPO_OFF=1` riporta alla direzione fisica, per confronto.
+            // DIREZIONE FISICA (luce − punto), NON il trucco della shader.
+            // create_lightmap.wgsl (normal_mode 2) scrive
+            //   light_dir.y = stencil.r − light.pos.y   (= pos.y − light.y)
+            // perché campiona la normal map SENZA capovolgerla: la ny del
+            // target è ribaltata rispetto allo schermo, e la shader compensa
+            // negando la componente verticale della luce.
+            // Qui invece la texture si campiona già con `v_tex = 1 − v`
+            // (riga ~385): la ny è quella vera, quindi la luce va messa
+            // fisica. Usare anche il trucco della shader negava due volte la Y
+            // e ruotava l'ombra di 90° (falce e cono disallineati).
             let lx = luce.pos[0] - world[0];
-            let ly = if std::env::var("RAMO_CORPO_OFF").is_ok() {
-                luce.pos[1] - world[1]
-            } else {
-                stencil[0] - luce.pos[1]
-            };
+            let ly = luce.pos[1] - world[1];
             let ll = (lx * lx + ly * ly).max(1e-9).sqrt();
             normal_multi = (nd[0] * (lx / ll) + nd[1] * (ly / ll)).max(0.0);
             if std::env::var("PLANET_DEBUG").is_ok() {
