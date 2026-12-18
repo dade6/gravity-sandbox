@@ -104,6 +104,91 @@ mod tests {
         }
         println!("REPLICA profilo: scarto massimo modello-misura = {scarto_max:.1} su 255");
 
+        // ---- IMMAGINI DEL TEST -------------------------------------------
+        // 1) la riga reale dello screenshot (con il pianeta e il bordo)
+        // 2) la curva del modello CPU sovrapposta alla misura
+        // 3) il profilo ingrandito: misura vs modello, x dal centro al bordo ombra
+        let out_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(".hermes-test-output")
+            .join("replica_luce");
+        std::fs::create_dir_all(&out_dir).expect("cartella output");
+
+        // (1) striscia verticale della riga misurata, in scala di luminanza
+        {
+            let h = 120u32;
+            let w = riga.len() as u32;
+            let mut buf = vec![0u8; (w * h * 3) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let v = (riga[x as usize] * 255.0).clamp(0.0, 255.0) as u8;
+                    let i = ((y * w + x) * 3) as usize;
+                    buf[i] = v;
+                    buf[i + 1] = v;
+                    buf[i + 2] = v;
+                }
+            }
+            image::save_buffer(
+                out_dir.join("1_riga_misurata.png"),
+                &buf,
+                w,
+                h,
+                image::ColorType::Rgb8,
+            )
+            .expect("salva riga");
+        }
+
+        // (2) e (3): grafico del profilo, x da centro a bordo ombra
+        {
+            let x0 = 584.0_f32; // centro del pianeta
+            let x1 = 1120.0_f32; // fondo, oltre la silhouette
+            let n = 400usize;
+            let (gw, gh) = (900u32, 420u32);
+            let mut buf = vec![18u8; (gw * gh * 3) as usize];
+            fn put(buf: &mut [u8], gw: u32, gh: u32, x: u32, y: u32, c: [u8; 3]) {
+                if x < gw && y < gh {
+                    let i = ((y * gw + x) * 3) as usize;
+                    buf[i] = c[0];
+                    buf[i + 1] = c[1];
+                    buf[i + 2] = c[2];
+                }
+            }
+            let y_of = |lum: f32| -> u32 {
+                let t = (lum / 0.5).clamp(0.0, 1.0); // 0..0.5 -> fondo..alto
+                (gh as f32 - 20.0 - t * (gh as f32 - 60.0)) as u32
+            };
+            // asse zero
+            for x in 0..gw {
+                put(&mut buf, gw, gh, x, y_of(0.0), [46, 50, 60]);
+            }
+            for k in 0..n {
+                let t = k as f32 / (n - 1) as f32;
+                let xs = x0 + (x1 - x0) * t;
+                // misura: interpolata dalla riga reale
+                let idx = xs as usize;
+                let mis = if idx < riga.len() { riga[idx] } else { 0.0 };
+                // modello: stessa formula del profilo
+                let u = ((xs - x0) / 484.0).clamp(-1.0, 1.0);
+                let nz = (1.0 - u * u).max(0.0).sqrt().max(0.35 * u.abs());
+                let len = (u * u + nz * nz).sqrt().max(1e-6);
+                let nm_v = normal_multi_ombra(u / len, 0.0, nz / len, -1.0, 0.0);
+                let mod_v = compone(fondo, nm_v);
+                let gx = (10.0 + (t * (gw as f32 - 20.0))) as u32;
+                for dy in 0..2u32 {
+                    put(&mut buf, gw, gh, gx, y_of(mis) + dy, [235, 90, 90]);
+                    put(&mut buf, gw, gh, gx, y_of(mod_v) + dy, [90, 210, 140]);
+                }
+            }
+            image::save_buffer(
+                out_dir.join("2_profilo_misura_vs_modello.png"),
+                &buf,
+                gw,
+                gh,
+                image::ColorType::Rgb8,
+            )
+            .expect("salva profilo");
+        }
+        println!("REPLICA: immagini in {}", out_dir.display());
+
         // Il test registra lo scarto del profilo. Non fissa un valore che non è
         // ancora verificato: l'asserzione controlla solo che il modello sia finito.
         assert!(scarto_max.is_finite(), "scarto non finito");
