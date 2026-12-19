@@ -2252,4 +2252,33 @@ mod tests {
         println!("RENDER CPU: rocky zoom terminatore (altro estremo) -> {}", p2.display());
     }
 
+
+    /// LO STESSO PUNTO SU BETA: dove il terminatore tocca la circonferenza.
+    /// Scena Beta dei test: Beta a 2000 dalla stella, stella 400 (2× Beta),
+    /// luce 10 / radius 420 / fade 4000 / halo 2 / GI 0.02.
+    #[test]
+    fn beta_zoom_terminatore() {
+        let r_beta = BETA_RAGGIO;
+        let beta = [-1414.0f32, 1414.0];
+        let dist = (beta[0] * beta[0] + beta[1] * beta[1]).sqrt();
+        let axis = [beta[0] / dist, beta[1] / dist];
+        let perp = [-axis[1], axis[0]];
+        let p1 = [beta[0] + perp[0] * r_beta, beta[1] + perp[1] * r_beta];
+        println!(
+            "RENDER CPU: Beta terminatore punto=({:.1},{:.1}) d={dist:.0} r_beta={r_beta:.0} r_stella={STELLA_RAGGIO:.0}",
+            p1[0], p1[1]
+        );
+
+        let (w, h, ppm) = (1400usize, 1000usize, 3.5f32);
+        for (tag, segno) in [("", 1.0f32), ("_b", -1.0f32)] {
+            let centro = [
+                beta[0] + segno * perp[0] * (r_beta - 0.24 * r_beta),
+                beta[1] + segno * perp[1] * (r_beta - 0.24 * r_beta),
+            ];
+            let (buf, _sc, _lm) = render_scena_in(w, h, ppm, beta, centro, LUCE_FADE);
+            let p = salva(&format!("beta_zoom_terminatore{tag}.png"), &buf, w, h);
+            println!("RENDER CPU: beta zoom terminatore -> {}", p.display());
+        }
+    }
+
 }
