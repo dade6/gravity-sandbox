@@ -2213,8 +2213,8 @@ mod tests {
         let p = salva("rocky_cono_bordi.png", &buf, w, h);
         println!("RENDER CPU: rocky cono -> {}", p.display());
 
-        // (b) zoom sul cono
-        let (buf, w, h) = scena(1300, 1000, 1.4, [1120.0, 980.0]);
+        // (b) zoom stretto sul pianeta e la base del cono (3.2x rispetto a prima)
+        let (buf, w, h) = scena(1400, 1000, 4.5, [1070.0, 856.0]);
         let p = salva("rocky_cono_bordi_zoom.png", &buf, w, h);
         println!("RENDER CPU: rocky cono zoom -> {}", p.display());
     }
