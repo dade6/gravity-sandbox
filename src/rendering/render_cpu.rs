@@ -2205,4 +2205,51 @@ mod tests {
         println!("RENDER CPU: rocky cono zoom -> {}", p.display());
     }
 
+
+    /// ZOOM SUL PUNTO DELLA CIRCONFERENZA DI ROCKY DOVE IL TERMINATORE TOCCA IL LEMBO:
+    /// lì la transizione luce→ombra incontra il bordo del pianeta.
+    /// Parametri del preset: Rocky r=50 in (1000,800), stella 300.
+    #[test]
+    fn rocky_zoom_terminatore() {
+        let r_rocky = 50.0f32;
+        let rocky = [1000.0f32, 800.0];
+        let r_stella = 300.0f32;
+        let d = (rocky[0] * rocky[0] + rocky[1] * rocky[1]).sqrt();
+        let axis = [rocky[0] / d, rocky[1] / d];
+        let perp = [-axis[1], axis[0]];
+        // punto sul lembo dove arriva il terminatore (a ±90° dalla direzione della stella)
+        let p1 = [rocky[0] + perp[0] * r_rocky, rocky[1] + perp[1] * r_rocky];
+        // centro vista un po' dentro il disco, per inquadrare anche la superficie
+        let centro = [
+            rocky[0] + perp[0] * (r_rocky - 12.0),
+            rocky[1] + perp[1] * (r_rocky - 12.0),
+        ];
+        println!(
+            "RENDER CPU: Rocky terminatore punto=({:.2},{:.2}) centro=({:.2},{:.2})",
+            p1[0], p1[1], centro[0], centro[1]
+        );
+
+        RAGGIO_CORPO.with(|c| c.set(r_rocky));
+        RAGGIO_STELLA_OVR.with(|c| c.set(r_stella));
+        let (w, h, ppm) = (1400usize, 1000usize, 14.0f32);
+        let (buf, _sc, _lm) = render_scena_in(w, h, ppm, rocky, centro, LUCE_FADE);
+        RAGGIO_CORPO.with(|c| c.set(0.0));
+        RAGGIO_STELLA_OVR.with(|c| c.set(0.0));
+        let p = salva("rocky_zoom_terminatore.png", &buf, w, h);
+        println!("RENDER CPU: rocky zoom terminatore -> {}", p.display());
+
+        // secondo punto (l'altro estremo): utile per confronto
+        let centro2 = [
+            rocky[0] - perp[0] * (r_rocky - 12.0),
+            rocky[1] - perp[1] * (r_rocky - 12.0),
+        ];
+        RAGGIO_CORPO.with(|c| c.set(r_rocky));
+        RAGGIO_STELLA_OVR.with(|c| c.set(r_stella));
+        let (buf2, _sc2, _lm2) = render_scena_in(w, h, ppm, rocky, centro2, LUCE_FADE);
+        RAGGIO_CORPO.with(|c| c.set(0.0));
+        RAGGIO_STELLA_OVR.with(|c| c.set(0.0));
+        let p2 = salva("rocky_zoom_terminatore_b.png", &buf2, w, h);
+        println!("RENDER CPU: rocky zoom terminatore (altro estremo) -> {}", p2.display());
+    }
+
 }
