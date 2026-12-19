@@ -503,8 +503,10 @@ mod tests {
         }
         let b = (q[0] * perp[0] + q[1] * perp[1]).abs();
         let r_sun = luce.core_radius.max(0.0);
-        let w_umbra = (r_body - t * (r_sun - r_body) / d).max(0.0);
-        let w_cone = r_body + t * r_body / d;
+        // STESSE funzioni del gizmo "Bordi" (src/systems/shadow_gizmos.rs):
+        // fonte unica per il bordo del cono e dell'umbra.
+        let (w_umbra, w_cone) =
+            crate::systems::shadow_gizmos::cone_half_widths(r_body, r_sun, d, t);
 
         let soft_w = PENOMBRA_SOFT.max(0.0) * w_cone;
         let band = (w_cone - w_umbra).max(0.0001);
@@ -520,11 +522,8 @@ mod tests {
 
         // peso della punta
         let closed = r_sun > r_body;
-        let t_close = if closed {
-            r_body * d / (r_sun - r_body).max(0.0001)
-        } else {
-            1.0e9
-        };
+        let t_close = crate::systems::shadow_gizmos::umbra_closing_distance(r_body, r_sun, d)
+            .unwrap_or(1.0e9);
         let taper_t = clampf(t_close * 0.15, 20.0, 200.0);
         let p_umbra = smoothstep(0.0, 1.0, clampf((t_close - t) / taper_t, 0.0, 1.0));
         let v_pen = if flat_on > 0.5 {
@@ -2155,7 +2154,8 @@ mod tests {
         let perp = [-axis[1], axis[0]];
         let r_occ = occluder_radius(r_rocky);
         let r_sun = LUCE_CORE_RAGGIO;
-        let t_close = r_occ * d / (r_sun - r_occ);
+        let t_close = crate::systems::shadow_gizmos::umbra_closing_distance(r_occ, r_sun, d)
+            .expect("umbra convergente");
         println!(
             "RENDER CPU: Rocky d={d:.1} r_sun={r_sun:.1} r_occ={r_occ:.2} t_close={t_close:.1}"
         );
@@ -2178,8 +2178,8 @@ mod tests {
             for i in 0..=campioni {
                 let t = t_max * i as f32 / campioni as f32;
                 let base = [rocky[0] + axis[0] * t, rocky[1] + axis[1] * t];
-                let w_umbra = (r_occ - t * (r_sun - r_occ) / d).max(0.0);
-                let w_cone = r_occ + t * r_occ / d;
+                let (w_umbra, w_cone) =
+                    crate::systems::shadow_gizmos::cone_half_widths(r_occ, r_sun, d, t);
                 let mut corrente_u = None;
                 if w_umbra > 0.0 {
                     let a = [base[0] + perp[0] * w_umbra, base[1] + perp[1] * w_umbra];
