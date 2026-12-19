@@ -911,6 +911,8 @@ mod tests {
         /// Raggio del corpo da disegnare in `render_scena_in` (0 = usa BETA_RAGGIO).
         /// Serve a rendere altri pianeti del preset (Rocky, r=50) con la stessa pipeline.
         static RAGGIO_CORPO: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+        /// Raggio della stella da usare in `render_scena_in` (0 = STELLA_RAGGIO).
+        static RAGGIO_STELLA_OVR: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
     }
 
     fn render_scena_in(
@@ -926,6 +928,10 @@ mod tests {
             ppm,
             larghezza,
             altezza,
+        };
+        let raggio_stella = {
+            let r = RAGGIO_STELLA_OVR.with(|c| c.get());
+            if r > 0.0 { r } else { STELLA_RAGGIO }
         };
 
         // --- 1. sprite pass ------------------------------------------------
@@ -957,7 +963,7 @@ mod tests {
                 &mut scena,
                 &vista,
                 STELLA_POS,
-                STELLA_RAGGIO * scala,
+                raggio_stella * scala,
                 STELLA_COLORE,
                 &glow_tex,
                 512,
@@ -969,19 +975,19 @@ mod tests {
             );
             println!(
                 "RENDER CPU: alone {nome} scale={scala} alpha={alpha} raggio={:.0} unita",
-                STELLA_RAGGIO * scala
+                raggio_stella * scala
             );
         }
 
         // Disco della stella (normal dummy → emissivo, normal_multi = 1).
-        let star_tex_size = texture_size_for_radius(STELLA_RAGGIO);
+        let star_tex_size = texture_size_for_radius(raggio_stella);
         let star_disc = generate_disc_texture(star_tex_size);
         let star_tex = star_disc.data.as_ref().expect("stella").clone();
         disegna_sprite(
             &mut scena,
             &vista,
             STELLA_POS,
-            STELLA_RAGGIO,
+            raggio_stella,
             STELLA_COLORE,
             &star_tex,
             star_tex_size,
@@ -1040,7 +1046,7 @@ mod tests {
             radius: LUCE_RAGGIO,
             falloff_id: 2, // Falloff::None
             falloff_intensity: fade_luce,
-            core_radius: LUCE_CORE_RAGGIO,
+            core_radius: raggio_stella * 1.5,
             core_boost: LUCE_CORE_BOOST,
         };
         let occluder = Occluder {
@@ -2147,73 +2153,55 @@ mod tests {
     /// Stesse convenzioni del gizmo "Bordi" (rosso/giallo) del sandbox.
     #[test]
     fn cono_rocky_con_bordi_calcolati() {
+        use bevy::math::Vec2;
+
         let r_rocky = 50.0f32;
         let rocky = [1000.0f32, 800.0];
+        // Numeri del preset: stella 300 → r_sun = 300 × core_radius_factor 1.5 = 450.
+        let r_stella = 300.0f32;
+        let r_sun = r_stella * 1.5;
         let d = (rocky[0] * rocky[0] + rocky[1] * rocky[1]).sqrt();
-        let axis = [rocky[0] / d, rocky[1] / d];
-        let perp = [-axis[1], axis[0]];
-        let r_occ = occluder_radius(r_rocky);
-        let r_sun = LUCE_CORE_RAGGIO;
-        let t_close = crate::systems::shadow_gizmos::umbra_closing_distance(r_occ, r_sun, d)
+        let t_close = crate::systems::shadow_gizmos::umbra_closing_distance(r_rocky, r_sun, d)
             .expect("umbra convergente");
         println!(
-            "RENDER CPU: Rocky d={d:.1} r_sun={r_sun:.1} r_occ={r_occ:.2} t_close={t_close:.1}"
+            "RENDER CPU: Rocky d={d:.1} r_stella={r_stella:.0} r_sun={r_sun:.1} t_close={t_close:.1}"
         );
 
         let scena = |w: usize, h: usize, ppm: f32, centro: [f32; 2]| -> (Vec<u8>, usize, usize) {
             RAGGIO_CORPO.with(|c| c.set(r_rocky));
+            RAGGIO_STELLA_OVR.with(|c| c.set(r_stella));
             let (mut buf, _sc, _lm) = render_scena_in(w, h, ppm, rocky, centro, LUCE_FADE);
             RAGGIO_CORPO.with(|c| c.set(0.0));
-            let px = |p: [f32; 2]| -> [f32; 2] {
+            RAGGIO_STELLA_OVR.with(|c| c.set(0.0));
+
+            let px = |p: Vec2| -> [f32; 2] {
                 [
-                    (p[0] - centro[0]) * ppm + w as f32 / 2.0,
-                    h as f32 / 2.0 - (p[1] - centro[1]) * ppm,
+                    (p.x - centro[0]) * ppm + w as f32 / 2.0,
+                    h as f32 / 2.0 - (p.y - centro[1]) * ppm,
                 ]
             };
-            // polilinee dei due bordi
-            let campioni = 400usize;
-            let t_max = 4000.0f32;
-            let mut prec_u: Option<([f32; 2], [f32; 2])> = None;
-            let mut prec_c: Option<([f32; 2], [f32; 2])> = None;
-            for i in 0..=campioni {
-                let t = t_max * i as f32 / campioni as f32;
-                let base = [rocky[0] + axis[0] * t, rocky[1] + axis[1] * t];
-                let (w_umbra, w_cone) =
-                    crate::systems::shadow_gizmos::cone_half_widths(r_occ, r_sun, d, t);
-                let mut corrente_u = None;
-                if w_umbra > 0.0 {
-                    let a = [base[0] + perp[0] * w_umbra, base[1] + perp[1] * w_umbra];
-                    let b = [base[0] - perp[0] * w_umbra, base[1] - perp[1] * w_umbra];
-                    if let Some((pa, pb)) = prec_u {
-                        traccia_retta(&mut buf, w, h, px(pa), px(a), [255, 50, 50]);
-                        traccia_retta(&mut buf, w, h, px(pb), px(b), [255, 50, 50]);
-                    }
-                    corrente_u = Some((a, b));
-                }
-                let a = [base[0] + perp[0] * w_cone, base[1] + perp[1] * w_cone];
-                let b = [base[0] - perp[0] * w_cone, base[1] - perp[1] * w_cone];
-                if let Some((pa, pb)) = prec_c {
-                    traccia_retta(&mut buf, w, h, px(pa), px(a), [255, 225, 40]);
-                    traccia_retta(&mut buf, w, h, px(pb), px(b), [255, 225, 40]);
-                }
-                prec_c = Some((a, b));
-                prec_u = corrente_u;
+            // Le STESSE linee del gizmo del gioco: stessa funzione, stessi parametri
+            // (body.radius, r_sun col core_radius_factor, lunghezza GIZMO_CONE_LENGTH).
+            let (gialli, rossi) = crate::systems::shadow_gizmos::cone_gizmo_segments(
+                Vec2::new(rocky[0], rocky[1]),
+                r_rocky,
+                Vec2::ZERO,
+                r_sun,
+                3000.0,
+            );
+            for (a, b) in gialli {
+                traccia_retta(&mut buf, w, h, px(a), px(b), [255, 225, 40]);
             }
-            // croce rossa sul punto di chiusura dell'umbra
-            let p = [rocky[0] + axis[0] * t_close, rocky[1] + axis[1] * t_close];
-            let c = px(p);
-            let s = 12.0;
-            traccia_retta(&mut buf, w, h, [c[0] - s, c[1]], [c[0] + s, c[1]], [255, 50, 50]);
-            traccia_retta(&mut buf, w, h, [c[0], c[1] - s], [c[0], c[1] + s], [255, 50, 50]);
+            for (a, b) in rossi {
+                traccia_retta(&mut buf, w, h, px(a), px(b), [255, 50, 50]);
+            }
             (buf, w, h)
         };
 
-        // (a) panoramica: stella + Rocky + cono
         let (buf, w, h) = scena(1600, 1100, 0.55, [750.0, 500.0]);
         let p = salva("rocky_cono_bordi.png", &buf, w, h);
         println!("RENDER CPU: rocky cono -> {}", p.display());
 
-        // (b) zoom stretto sul pianeta e la base del cono (3.2x rispetto a prima)
         let (buf, w, h) = scena(1400, 1000, 4.5, [1070.0, 856.0]);
         let p = salva("rocky_cono_bordi_zoom.png", &buf, w, h);
         println!("RENDER CPU: rocky cono zoom -> {}", p.display());

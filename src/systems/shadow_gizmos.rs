@@ -80,6 +80,104 @@ pub(crate) fn umbra_closing_distance(r_body: f32, r_sun: f32, d: f32) -> Option<
     }
 }
 
+/// Segmenti (mondo) da disegnare per il cono di un corpo:
+/// `(gialli = bordo cono/penombra, rossi = bordo umbra + croce)`.
+///
+/// È l'UNICA fonte della geometria: la usa il gizmo nel gioco e la usa il test
+/// della replica CPU (`render_cpu.rs`), così le linee coincidono per costruzione.
+pub(crate) fn cone_gizmo_segments(
+    center: Vec2,
+    body_radius: f32,
+    star_pos: Vec2,
+    r_sun: f32,
+    length: f32,
+) -> (Vec<(Vec2, Vec2)>, Vec<(Vec2, Vec2)>) {
+    let mut gialli: Vec<(Vec2, Vec2)> = Vec::new();
+    let mut rossi: Vec<(Vec2, Vec2)> = Vec::new();
+    let to_body = center - star_pos;
+    let d = to_body.length();
+    if d <= body_radius {
+        return (gialli, rossi);
+    }
+    let axis = to_body / d;
+    let perp = Vec2::new(-axis.y, axis.x);
+
+    // Punti di TANGENZA (formula del calcolatore: o = asin(r/d)).
+    let sin_o = (body_radius / d).clamp(-1.0, 1.0);
+    let cos_o = (1.0 - sin_o * sin_o).max(0.0).sqrt();
+    let tang_dist = d * cos_o;
+    let along = tang_dist * cos_o;
+    let aside = tang_dist * sin_o;
+    let tangent_l = star_pos + axis * along + perp * aside;
+    let tangent_r = star_pos + axis * along - perp * aside;
+    let dir_l = axis * cos_o + perp * sin_o;
+    let dir_r = axis * cos_o - perp * sin_o;
+    let cone_end_l = tangent_l + dir_l * length;
+    let cone_end_r = tangent_r + dir_r * length;
+    gialli.push((tangent_l, cone_end_l));
+    gialli.push((tangent_r, cone_end_r));
+    gialli.push((cone_end_l, cone_end_r));
+
+    // Umbra: poligono del calcolatore (P_intersect, o_umbra).
+    let (umbra_start_l, umbra_start_r, umbra_end_l, umbra_end_r);
+    match umbra_closing_distance(body_radius, r_sun, d) {
+        Some(tc) => {
+            let p_inter = center + axis * tc;
+            let o_umbra = ((r_sun - body_radius) / d).clamp(-1.0, 1.0).asin();
+            let c = o_umbra.cos();
+            let s = o_umbra.sin();
+            let d_tweak = tc * c;
+            let back = d_tweak * c;
+            let aside = d_tweak * s;
+            let start_l = p_inter - axis * back + perp * aside;
+            let start_r = p_inter - axis * back - perp * aside;
+            let dl = (p_inter - start_l).normalize_or_zero();
+            let dr = (p_inter - start_r).normalize_or_zero();
+            let reach = (length - tc).max(0.0);
+            let (end_l, end_r) = if tc < length {
+                (p_inter + dl * reach, p_inter + dr * reach)
+            } else {
+                (start_l, start_r)
+            };
+            umbra_start_l = start_l;
+            umbra_start_r = start_r;
+            umbra_end_l = end_l;
+            umbra_end_r = end_r;
+            rossi.push((start_l, p_inter));
+            rossi.push((start_r, p_inter));
+            rossi.push((end_l, end_r));
+        }
+        None => {
+            umbra_start_l = tangent_l;
+            umbra_start_r = tangent_r;
+            umbra_end_l = tangent_l + dir_l * length;
+            umbra_end_r = tangent_r + dir_r * length;
+            rossi.push((umbra_start_l, umbra_end_l));
+            rossi.push((umbra_start_r, umbra_end_r));
+        }
+    }
+
+    let t_cross = umbra_closing_distance(body_radius, r_sun, d)
+        .filter(|c| *c < length)
+        .unwrap_or(length);
+    let (w_umbra_end, _) = cone_half_widths(body_radius, r_sun, d, t_cross);
+    let u_end_l = center + axis * t_cross + perp * w_umbra_end;
+    let u_end_r = center + axis * t_cross - perp * w_umbra_end;
+    rossi.push((umbra_start_l, u_end_l));
+    rossi.push((umbra_start_r, u_end_r));
+    rossi.push((u_end_l, u_end_r));
+
+    if t_cross < length {
+        let p = center + axis * t_cross;
+        let half = body_radius * 0.35;
+        let dx = perp * half;
+        let dy = axis * half;
+        rossi.push((p - dx - dy, p + dx + dy));
+        rossi.push((p - dx + dy, p + dx - dy));
+    }
+    (gialli, rossi)
+}
+
 fn draw_shadow_cone_borders(
     mut gizmos: Gizmos,
     show: Res<ShadowGizmos>,
@@ -108,145 +206,13 @@ fn draw_shadow_cone_borders(
         }
         let center = gt.translation().truncate();
         for &(star_pos, r_sun) in stars.iter() {
-            let to_body = center - star_pos;
-            let d = to_body.length();
-            if d <= body.radius {
-                continue; // stella dentro il corpo: nessun cono, come la shader
+            let (gialli, rossi) =
+                cone_gizmo_segments(center, body.radius, star_pos, r_sun, GIZMO_CONE_LENGTH);
+            for (a, b) in gialli {
+                gizmos.line_2d(a, b, cone_color());
             }
-            let axis = to_body / d;
-            let perp = Vec2::new(-axis.y, axis.x);
-
-            // --- punti di TANGENZA (formula del calcolatore di riferimento) ---
-            // Il cono non parte dal punto più largo del disco (l'equatore,
-            // `center ± perp*r`): da lì le due rette sono SECANTI e il
-            // "triangolo" che ne esce non è quello dell'umbra. Il poligono del
-            // calcolatore parte dal piede della tangente:
-            //     o = asin(r/d)                  (semiangolo sotto cui si vede il corpo)
-            //     dist = d·cos(o) = √(d² - r²)   (d_listTweak: distanza della tangente)
-            //     punto = stella + dist·(dir ruotata di ±o rispetto all'asse)
-            // Forte del fatto che la tangente è perpendicolare al raggio, i due
-            // punti di tangenza stanno a `r` dall'asse con componente lungo
-            // l'asse `d - r²/d`; la forma `d·cos(o)·rot(±o)` dà lo stesso punto
-            // ed è quella del riferimento (una sola formula, nessuna deriva).
-            let sin_o = (body.radius / d).clamp(-1.0, 1.0);
-            let cos_o = (1.0 - sin_o * sin_o).max(0.0).sqrt();
-            let tang_dist = d * cos_o; // = sqrt(d² - r²)
-            // rotazione di ±o: il punto di tangenza visto DALLA STELLA, in
-            // coordinate (lungo l'asse, perpendicolare).
-            let along = tang_dist * cos_o; // proiezione sull'asse
-            let aside = tang_dist * sin_o; // scostamento laterale
-            let tangent_l = star_pos + axis * along + perp * aside;
-            let tangent_r = star_pos + axis * along - perp * aside;
-            // Base "visiva" del disco (serve per il riempimento diagnostico
-            // del corpo, non per le rette del cono).
-            let base_l = center + perp * body.radius;
-            let base_r = center - perp * body.radius;
-
-            // Direzioni delle due TANGENTI: la retta tangente nel punto di
-            // tangenza scorre lungo `axis·cos(o) ± perp·sin(o)` (perpendicolare
-            // al raggio in quel punto). È la stessa direzione del poligono
-            // primario del calcolatore, che poi la estende fino a
-            // d_RenderEnder: qui fino a GIZMO_CONE_LENGTH.
-            let dir_l = axis * cos_o + perp * sin_o;
-            let dir_r = axis * cos_o - perp * sin_o;
-
-            // --- bordo esterno (penombra) ---
-            let cone_end_l = tangent_l + dir_l * GIZMO_CONE_LENGTH;
-            let cone_end_r = tangent_r + dir_r * GIZMO_CONE_LENGTH;
-            gizmos.line_2d(tangent_l, cone_end_l, cone_color());
-            gizmos.line_2d(tangent_r, cone_end_r, cone_color());
-            gizmos.line_2d(cone_end_l, cone_end_r, cone_color());
-
-            // --- umbra (nucleo buio) ---
-            // POLIGONO DELL'UMBRA, trascritto dal calcolatore (pql2tb3dhv):
-            //   P_intersect  = centro di omotetia (dove si chiude l'umbra)
-            //   o_umbra      = asin((r_sun - r_body)/d)
-            //   a_umbra      = atan2(P - centro) + PI      → verso il corpo
-            //   d_umbra      = |P - centro|
-            //   d_umbraTweak = d_umbra·cos(o_umbra)
-            //   vertice(i)   = P + d_umbraTweak·(cos(a_umbra ± o_umbra), sin(...))
-            // Questi sono i DUE vertici vicini: stanno sulla superficie del
-            // corpo E sono tangenti (raggio ⟂ retta). Le due linee dell'umbra
-            // sono semplicemente il segmento che li unisce a P_intersect.
-            //
-            // v0.14.188 sbagliava l'ESTREMO LONTANO: lo calcolava con
-            // `cone_half_widths(...)` (ampiezza misurata sull'asse), che non è
-            // il punto d'arrivo della tangente — da qui le rosse storte anche
-            // col vertice iniziale giusto.
-            let t_close_raw = umbra_closing_distance(body.radius, r_sun, d);
-            let umbra_start_l;
-            let umbra_start_r;
-            let umbra_end_l;
-            let umbra_end_r;
-            let t_umbra;
-            match t_close_raw {
-                Some(tc) => {
-                    t_umbra = tc;
-                    // P_intersect in coordinate mondo.
-                    let p_inter = center + axis * tc;
-                    let o_umbra = ((r_sun - body.radius) / d).clamp(-1.0, 1.0).asin();
-                    // a_umbra punta da P verso il corpo: qui è l'opposto
-                    // dell'asse. I vertici sono ruotati di ±o_umbra.
-                    let cos_o = o_umbra.cos();
-                    let sin_o = o_umbra.sin();
-                    let d_tweak = tc * cos_o;
-                    // Componenti rispetto all'asse: verso il corpo (−axis),
-                    // scostamento laterale (±perp).
-                    let back = d_tweak * cos_o;
-                    let aside = d_tweak * sin_o;
-                    umbra_start_l = p_inter - axis * back + perp * aside;
-                    umbra_start_r = p_inter - axis * back - perp * aside;
-                    // Le due rette dell'umbra sono i segmenti che UNISCONO
-                    // questi vertici a P_intersect: quella retta è per
-                    // costruzione tangente al corpo (raggio ⟂ retta nel
-                    // vertice) e passa per il punto di chiusura.
-                    // Gli estremi LONTANI proseguono oltre P nella stessa
-                    // direzione, come il poligono del calcolatore che li manda
-                    // a d_RenderEnder: qui fino a GIZMO_CONE_LENGTH.
-                    let dir_l = (p_inter - umbra_start_l).normalize_or_zero();
-                    let dir_r = (p_inter - umbra_start_r).normalize_or_zero();
-                    let reach = (GIZMO_CONE_LENGTH - tc).max(0.0);
-                    (umbra_end_l, umbra_end_r) = if tc < GIZMO_CONE_LENGTH {
-                        (p_inter + dir_l * reach, p_inter + dir_r * reach)
-                    } else {
-                        (umbra_start_l, umbra_start_r)
-                    };
-                    gizmos.line_2d(umbra_start_l, p_inter, umbra_color());
-                    gizmos.line_2d(umbra_start_r, p_inter, umbra_color());
-                    gizmos.line_2d(umbra_end_l, umbra_end_r, umbra_color());
-                }
-                None => {
-                    // Sole più piccolo del corpo: l'umbra DIVERGE e non c'è
-                    // P_intersect. Le linee partono dai punti tangenti al corpo
-                    // (pendenza r/d) e divergono verso il fondo.
-                    t_umbra = GIZMO_CONE_LENGTH;
-                    umbra_start_l = tangent_l;
-                    umbra_start_r = tangent_r;
-                    umbra_end_l = tangent_l + dir_l * GIZMO_CONE_LENGTH;
-                    umbra_end_r = tangent_r + dir_r * GIZMO_CONE_LENGTH;
-                    gizmos.line_2d(umbra_start_l, umbra_end_l, umbra_color());
-                    gizmos.line_2d(umbra_start_r, umbra_end_r, umbra_color());
-                }
-            }
-
-            let t_umbra = umbra_closing_distance(body.radius, r_sun, d)
-                .filter(|c| *c < GIZMO_CONE_LENGTH)
-                .unwrap_or(GIZMO_CONE_LENGTH);
-            let (w_umbra_end, _) = cone_half_widths(body.radius, r_sun, d, t_umbra);
-            let umbra_end_l = center + axis * t_umbra + perp * w_umbra_end;
-            let umbra_end_r = center + axis * t_umbra - perp * w_umbra_end;
-            gizmos.line_2d(umbra_start_l, umbra_end_l, umbra_color());
-            gizmos.line_2d(umbra_start_r, umbra_end_r, umbra_color());
-            gizmos.line_2d(umbra_end_l, umbra_end_r, umbra_color());
-
-            // Croce sul punto di chiusura: lì il nucleo buio finisce.
-            if t_umbra < GIZMO_CONE_LENGTH {
-                let p = center + axis * t_umbra;
-                let half = body.radius * 0.35;
-                let dx = perp * half;
-                let dy = axis * half;
-                gizmos.line_2d(p - dx - dy, p + dx + dy, umbra_color());
-                gizmos.line_2d(p - dx + dy, p + dx - dy, umbra_color());
+            for (a, b) in rossi {
+                gizmos.line_2d(a, b, umbra_color());
             }
         }
     }
