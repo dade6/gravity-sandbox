@@ -908,6 +908,12 @@ mod tests {
         out
     }
 
+    thread_local! {
+        /// Raggio del corpo da disegnare in `render_scena_in` (0 = usa BETA_RAGGIO).
+        /// Serve a rendere altri pianeti del preset (Rocky, r=50) con la stessa pipeline.
+        static RAGGIO_CORPO: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    }
+
     fn render_scena_in(
         larghezza: usize,
         altezza: usize,
@@ -987,7 +993,11 @@ mod tests {
         );
 
         // Pianeta: disco + normal map, stencil con soglia 0.004 (corpi).
-        let beta_tex_size = texture_size_for_radius(BETA_RAGGIO);
+        let raggio_corpo = {
+            let r = RAGGIO_CORPO.with(|c| c.get());
+            if r > 0.0 { r } else { BETA_RAGGIO }
+        };
+        let beta_tex_size = texture_size_for_radius(raggio_corpo);
         let beta_disc = generate_disc_texture(beta_tex_size);
         let beta_tex = beta_disc.data.as_ref().expect("beta").clone();
         let beta_normal = if NORMALE_SENZA_PREMOLTA.with(|c| c.get()) || std::env::var("NORMALE_V217").is_ok() {
@@ -1000,7 +1010,7 @@ mod tests {
             &mut scena,
             &vista,
             beta_pos,
-            BETA_RAGGIO,
+            raggio_corpo,
             BETA_COLORE,
             &beta_tex,
             beta_tex_size,
@@ -1036,7 +1046,7 @@ mod tests {
         };
         let occluder = Occluder {
             pos: beta_pos,
-            raggio: occluder_radius(BETA_RAGGIO),
+            raggio: occluder_radius(raggio_corpo),
             z: beta_z,
             opacity: 1.0,
         };
@@ -2106,4 +2116,107 @@ mod tests {
             );
         }
     }
+
+    /// Disegna un segmento (in coordinate pixel) sul buffer RGB.
+    fn traccia_retta(buf: &mut [u8], w: usize, h: usize, a: [f32; 2], b: [f32; 2], col: [u8; 3]) {
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let passi = (dx * dx + dy * dy).sqrt().ceil() as usize;
+        for i in 0..=passi {
+            let f = if passi == 0 { 0.0 } else { i as f32 / passi as f32 };
+            let x = (a[0] + dx * f).round() as isize;
+            let y = (a[1] + dy * f).round() as isize;
+            for oy in 0..2isize {
+                for ox in 0..2isize {
+                    let (px, py) = (x + ox, y + oy);
+                    if px >= 0 && py >= 0 && (px as usize) < w && (py as usize) < h {
+                        let i = ((py as usize) * w + px as usize) * 3;
+                        buf[i] = col[0];
+                        buf[i + 1] = col[1];
+                        buf[i + 2] = col[2];
+                    }
+                }
+            }
+        }
+    }
+
+    /// CONO D'OMBRA DI ROCKY (r=50, pos (1000,800) del preset) col render CPU,
+    /// e SOPRA i bordi calcolati con le stesse formule della shader:
+    ///   w_umbra(t) = max(r − t·(r_sun − r)/d, 0)   → rosso
+    ///   w_cone(t)  = r + t·r/d                      → giallo
+    /// più la croce rossa dove l'umbra si chiude (t_close = r·d/(r_sun − r)).
+    /// Stesse convenzioni del gizmo "Bordi" (rosso/giallo) del sandbox.
+    #[test]
+    fn cono_rocky_con_bordi_calcolati() {
+        let r_rocky = 50.0f32;
+        let rocky = [1000.0f32, 800.0];
+        let d = (rocky[0] * rocky[0] + rocky[1] * rocky[1]).sqrt();
+        let axis = [rocky[0] / d, rocky[1] / d];
+        let perp = [-axis[1], axis[0]];
+        let r_occ = occluder_radius(r_rocky);
+        let r_sun = LUCE_CORE_RAGGIO;
+        let t_close = r_occ * d / (r_sun - r_occ);
+        println!(
+            "RENDER CPU: Rocky d={d:.1} r_sun={r_sun:.1} r_occ={r_occ:.2} t_close={t_close:.1}"
+        );
+
+        let scena = |w: usize, h: usize, ppm: f32, centro: [f32; 2]| -> (Vec<u8>, usize, usize) {
+            RAGGIO_CORPO.with(|c| c.set(r_rocky));
+            let (mut buf, _sc, _lm) = render_scena_in(w, h, ppm, rocky, centro, LUCE_FADE);
+            RAGGIO_CORPO.with(|c| c.set(0.0));
+            let px = |p: [f32; 2]| -> [f32; 2] {
+                [
+                    (p[0] - centro[0]) * ppm + w as f32 / 2.0,
+                    h as f32 / 2.0 - (p[1] - centro[1]) * ppm,
+                ]
+            };
+            // polilinee dei due bordi
+            let campioni = 400usize;
+            let t_max = 4000.0f32;
+            let mut prec_u: Option<([f32; 2], [f32; 2])> = None;
+            let mut prec_c: Option<([f32; 2], [f32; 2])> = None;
+            for i in 0..=campioni {
+                let t = t_max * i as f32 / campioni as f32;
+                let base = [rocky[0] + axis[0] * t, rocky[1] + axis[1] * t];
+                let w_umbra = (r_occ - t * (r_sun - r_occ) / d).max(0.0);
+                let w_cone = r_occ + t * r_occ / d;
+                let mut corrente_u = None;
+                if w_umbra > 0.0 {
+                    let a = [base[0] + perp[0] * w_umbra, base[1] + perp[1] * w_umbra];
+                    let b = [base[0] - perp[0] * w_umbra, base[1] - perp[1] * w_umbra];
+                    if let Some((pa, pb)) = prec_u {
+                        traccia_retta(&mut buf, w, h, px(pa), px(a), [255, 50, 50]);
+                        traccia_retta(&mut buf, w, h, px(pb), px(b), [255, 50, 50]);
+                    }
+                    corrente_u = Some((a, b));
+                }
+                let a = [base[0] + perp[0] * w_cone, base[1] + perp[1] * w_cone];
+                let b = [base[0] - perp[0] * w_cone, base[1] - perp[1] * w_cone];
+                if let Some((pa, pb)) = prec_c {
+                    traccia_retta(&mut buf, w, h, px(pa), px(a), [255, 225, 40]);
+                    traccia_retta(&mut buf, w, h, px(pb), px(b), [255, 225, 40]);
+                }
+                prec_c = Some((a, b));
+                prec_u = corrente_u;
+            }
+            // croce rossa sul punto di chiusura dell'umbra
+            let p = [rocky[0] + axis[0] * t_close, rocky[1] + axis[1] * t_close];
+            let c = px(p);
+            let s = 12.0;
+            traccia_retta(&mut buf, w, h, [c[0] - s, c[1]], [c[0] + s, c[1]], [255, 50, 50]);
+            traccia_retta(&mut buf, w, h, [c[0], c[1] - s], [c[0], c[1] + s], [255, 50, 50]);
+            (buf, w, h)
+        };
+
+        // (a) panoramica: stella + Rocky + cono
+        let (buf, w, h) = scena(1600, 1100, 0.55, [750.0, 500.0]);
+        let p = salva("rocky_cono_bordi.png", &buf, w, h);
+        println!("RENDER CPU: rocky cono -> {}", p.display());
+
+        // (b) zoom sul cono
+        let (buf, w, h) = scena(1300, 1000, 1.4, [1120.0, 980.0]);
+        let p = salva("rocky_cono_bordi_zoom.png", &buf, w, h);
+        println!("RENDER CPU: rocky cono zoom -> {}", p.display());
+    }
+
 }
