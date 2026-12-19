@@ -2189,9 +2189,7 @@ mod tests {
                 r_sun,
                 3000.0,
             );
-            for (a, b) in gialli {
-                traccia_retta(&mut buf, w, h, px(a), px(b), [255, 225, 40]);
-            }
+            let _ = gialli; // solo i bordi dell'umbra (rossi), come richiesto
             for (a, b) in rossi {
                 traccia_retta(&mut buf, w, h, px(a), px(b), [255, 50, 50]);
             }
