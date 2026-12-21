@@ -816,7 +816,7 @@ fn spawn_planet_occluders(
         // disco (vedi `occluder_radius`).
         commands.entity(entity).insert((
             FireflyOccluderAttached,
-            Occluder2d::circle(occluder_radius(body.radius)),
+            Occluder2d::circle(occluder_radius(body.radius)).with_body_radius(body.radius),
         ));
     }
 }
@@ -831,7 +831,7 @@ fn sync_occluders(
         if body.luminous {
             continue;
         }
-        *occ = Occluder2d::circle(occluder_radius(body.radius));
+        *occ = Occluder2d::circle(occluder_radius(body.radius)).with_body_radius(body.radius);
     }
 }
 
@@ -2396,5 +2396,44 @@ mod tests {
         )
         .validate(&module)
         .unwrap_or_else(|e| panic!("WGSL VALIDATION FAILED (core block): {e:?}"));
+    }
+
+    /// Verifica che spawn/sync dell'occluder mantengano il raggio paddato sulla
+    /// shape (copertura/bounding) e passino il raggio vero in `body_radius`
+    /// (geometria umbra/cono), oltre al layout GPU di `UniformRoundOccluder`.
+    #[test]
+    fn planet_occluder_carries_true_body_radius_and_padded_shape() {
+        use bevy_firefly::occluders::{Occluder2dShape, UniformRoundOccluder};
+        assert_eq!(std::mem::size_of::<UniformRoundOccluder>(), 64);
+        assert_eq!(std::mem::align_of::<UniformRoundOccluder>(), 16);
+
+        let mut app = App::new();
+        app.add_systems(Update, (spawn_planet_occluders, sync_occluders).chain());
+        let body = app
+            .world_mut()
+            .spawn(CelestialBody {
+                radius: 200.0,
+                luminous: false,
+                ..Default::default()
+            })
+            .id();
+        app.update();
+        {
+            let occ = app.world().get::<Occluder2d>(body).expect("occluder");
+            assert_eq!(occ.body_radius, 200.0);
+            let Occluder2dShape::RoundRectangle { radius, .. } = *occ.shape() else {
+                panic!("atteso RoundRectangle");
+            };
+            assert!((radius - occluder_radius(200.0)).abs() < 1e-4);
+            assert!(radius > 200.0);
+        }
+        app.world_mut().get_mut::<CelestialBody>(body).unwrap().radius = 50.0;
+        app.update();
+        let occ = app.world().get::<Occluder2d>(body).expect("occluder");
+        assert_eq!(occ.body_radius, 50.0);
+        let Occluder2dShape::RoundRectangle { radius, .. } = *occ.shape() else {
+            panic!("atteso RoundRectangle");
+        };
+        assert!((radius - occluder_radius(50.0)).abs() < 1e-4);
     }
 }

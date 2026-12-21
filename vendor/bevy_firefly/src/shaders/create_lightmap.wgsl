@@ -102,7 +102,8 @@ const PENUMBRA_EXP: f32 = 0.25;
 fn desmos_round_check(pos: vec2f, index: u32) -> f32 {
     let light = lights[light_index];
     let occ = round_occluders[index];
-    let r_body = occ.radius;
+    // Raggio vero del corpo per umbra e cono; `occ.radius` resta paddato per copertura/bounding.
+    let r_body = select(occ.radius, occ.body_radius, occ.body_radius > 0.0);
     if r_body <= 0.0 {
         return 0.0;
     }

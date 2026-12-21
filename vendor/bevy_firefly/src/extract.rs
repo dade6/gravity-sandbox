@@ -395,6 +395,7 @@ fn extract_occluders(
             color: occluder.color,
             opacity: occluder.opacity,
             z_sorting: occluder.z_sorting,
+            body_radius: occluder.body_radius,
             changes: changes.clone(),
             render_layers: render_layers.clone(),
         };

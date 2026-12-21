@@ -1086,7 +1086,7 @@ mod tests {
 struct ConfigStub {{ penumbra_exp: f32, penumbra_flat: f32, penumbra_soft: f32 }}
 @group(1) @binding(10) var<uniform> config: ConfigStub;
 struct PointLightStub {{ pos: vec2f, core_radius: f32 }}
-struct RoundOccluderStub {{ pos: vec2f, radius: f32, half_width: f32, half_height: f32 }}
+struct RoundOccluderStub {{ pos: vec2f, radius: f32, body_radius: f32, half_width: f32, half_height: f32 }}
 @group(1) @binding(1) var<storage> lights: array<PointLightStub>;
 @group(1) @binding(2) var<storage> light_index: u32;
 @group(1) @binding(3) var<storage> round_occluders: array<RoundOccluderStub>;

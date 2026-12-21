@@ -69,6 +69,7 @@ struct RoundOccluder {
     opacity: f32,
     color: vec4f,
     z_sorting: u32,
+    body_radius: f32,
 }
 
 struct FireflyConfig {

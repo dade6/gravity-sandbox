@@ -276,7 +276,8 @@ fn prepare_occluders(
                     true => 1,
                     false => 0,
                 },
-                _pad1: [0, 0, 0],
+                body_radius: occluder.body_radius,
+                _pad1: [0, 0],
             };
 
             // assert_eq!(std::mem::size_of::<UniformRoundOccluder>(), 64);

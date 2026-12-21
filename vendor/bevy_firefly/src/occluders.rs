@@ -57,6 +57,11 @@ pub struct Occluder2d {
     ///
     /// **Default**: [Vec3::ZERO].
     pub offset: Vec3,
+
+    /// True visual body radius (unpadded) for analytical shadow cones.
+    ///
+    /// When `0.0`, shaders fall back to the padded shape `radius`.
+    pub body_radius: f32,
 }
 
 impl Occluder2d {
@@ -72,7 +77,15 @@ impl Occluder2d {
             color: bevy::prelude::Color::Srgba(BLACK),
             z_sorting: true,
             offset: default(),
+            body_radius: 0.0,
         }
+    }
+
+    /// Construct a new occluder with the specified [body_radius](Occluder2d::body_radius).
+    pub fn with_body_radius(&self, body_radius: f32) -> Self {
+        let mut res = self.clone();
+        res.body_radius = body_radius;
+        res
     }
 
     /// Construct a new occluder with the specified [color](Occluder2d::color).
@@ -257,13 +270,17 @@ pub struct ExtractedOccluder {
     pub color: Color,
     pub opacity: f32,
     pub z_sorting: bool,
+    pub body_radius: f32,
     pub changes: Changes,
     pub render_layers: RenderLayers,
 }
 
 impl PartialEq for ExtractedOccluder {
     fn eq(&self, other: &Self) -> bool {
-        self.pos == other.pos && self.rot == other.rot && self.shape == other.shape
+        self.pos == other.pos
+            && self.rot == other.rot
+            && self.shape == other.shape
+            && self.body_radius == other.body_radius
     }
 }
 
@@ -412,7 +429,8 @@ pub struct UniformRoundOccluder {
     pub opacity: f32,
     pub color: Vec4,
     pub z_sorting: u32,
-    pub _pad1: [u32; 3],
+    pub body_radius: f32,
+    pub _pad1: [u32; 2],
 }
 
 #[repr(C)]

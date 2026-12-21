@@ -256,11 +256,12 @@ mod tests {
         core_boost: f32,
     }
 
-    /// Occluder circolare (da `Occluder2d::circle(occluder_radius(r))`).
+    /// Occluder circolare (da `Occluder2d::circle(occluder_radius(r)).with_body_radius(r)`).
     #[derive(Clone, Copy)]
     struct Occluder {
         pos: [f32; 2],
         raggio: f32,
+        raggio_corpo: f32,
         z: f32,
         opacity: f32,
     }
@@ -485,7 +486,7 @@ mod tests {
 
     /// Ritorna l'occlusione in [0,1] (1 = umbra piena).
     fn desmos_round_check(pos: [f32; 2], occ: &Occluder, luce: &Luce) -> f32 {
-        let r_body = occ.raggio;
+        let r_body = if occ.raggio_corpo > 0.0 { occ.raggio_corpo } else { occ.raggio };
         if r_body <= 0.0 {
             return 0.0;
         }
@@ -1052,6 +1053,7 @@ mod tests {
         let occluder = Occluder {
             pos: beta_pos,
             raggio: occluder_radius(raggio_corpo),
+            raggio_corpo,
             z: beta_z,
             opacity: 1.0,
         };
@@ -1271,6 +1273,7 @@ mod tests {
             let occluder = Occluder {
                 pos: beta,
                 raggio: occluder_radius(BETA_RAGGIO),
+                raggio_corpo: BETA_RAGGIO,
                 z: beta_z,
                 opacity: 1.0,
             };
@@ -1347,7 +1350,7 @@ mod tests {
             };
             let beta_z = -(beta[0] * beta[0] + beta[1] * beta[1]).sqrt();
             let occ = Occluder {
-                pos: beta, raggio: occluder_radius(BETA_RAGGIO), z: beta_z, opacity: 1.0,
+                pos: beta, raggio: occluder_radius(BETA_RAGGIO), raggio_corpo: BETA_RAGGIO, z: beta_z, opacity: 1.0,
             };
             let vuoto = [0.0f32; 4];
             // sull'asse del cono, dietro il pianeta
@@ -1492,7 +1495,7 @@ mod tests {
             }
             let _ = larghezza_px;
             // apertura attesa: 2·w_cone = 2·(r + t·r/d)
-            let r_body = occluder_radius(BETA_RAGGIO);
+            let r_body = BETA_RAGGIO;
             let d = (beta[0] - STELLA_POS[0]).abs();
             let w_cone = r_body + t * r_body / d;
             aperture.push((t, w_cone * 2.0));
@@ -1529,6 +1532,7 @@ mod tests {
         let occluder = Occluder {
             pos: beta,
             raggio: occluder_radius(BETA_RAGGIO),
+            raggio_corpo: BETA_RAGGIO,
             z: beta_z,
             opacity: 1.0,
         };
@@ -1705,7 +1709,7 @@ mod tests {
         };
         let beta = [1414.0f32, -1414.0];
         let beta_z = -((beta[0] * beta[0] + beta[1] * beta[1]) as f32).sqrt();
-        let occ = Occluder { pos: beta, raggio: occluder_radius(BETA_RAGGIO), z: beta_z, opacity: 1.0 };
+        let occ = Occluder { pos: beta, raggio: occluder_radius(BETA_RAGGIO), raggio_corpo: BETA_RAGGIO, z: beta_z, opacity: 1.0 };
         // pixel di alone: nessuna normal map scritta (alpha bassissimo)
         let n_alone = [0.0f32, 0.0, 0.0007, 0.0007];
         let st = [0.0f32; 4];
@@ -2229,8 +2233,8 @@ mod tests {
         let d = (corpo[0] * corpo[0] + corpo[1] * corpo[1]).sqrt();
         let axis = [corpo[0] / d, corpo[1] / d];
         let perp = [-axis[1], axis[0]];
-        // la shader usa l'occluder radius (non il raggio visibile del disco)
-        let r = occluder_radius(r_corpo);
+        // Umbra e cono usano il raggio visibile del corpo (non l'occluder radius paddato)
+        let r = r_corpo;
         let r_sun = r_stella * 1.5;
 
         let (_gialli, rossi) = crate::systems::shadow_gizmos::cone_gizmo_segments(
@@ -2340,6 +2344,107 @@ mod tests {
             overlay_gizmo_umbra(&mut ov, w, h, ppm, centro, beta, r_beta, STELLA_RAGGIO);
             let pg = salva(&format!("beta_zoom_terminatore{tag}_gizmo.png"), &ov, w, h);
             println!("RENDER CPU: beta zoom terminatore gizmo -> {}", pg.display());
+        }
+    }
+
+    /// Regressione: la tangenza dell'umbra deve cadere esattamente sulla
+    /// circonferenza visibile di raggio `body.radius` (non su `occluder_radius`),
+    /// sia in `desmos_round_check` sia nel gizmo.
+    #[test]
+    fn umbra_tangency_lies_on_body_radius_not_occluder_radius() {
+        use bevy::math::Vec2;
+
+        for (nome, pos, r_body, r_sun) in [
+            ("Beta", [-1414.0f32, 1414.0], BETA_RAGGIO, STELLA_RAGGIO * 1.5),
+            ("Rocky", [1000.0f32, 800.0], 50.0, 300.0 * 1.5),
+        ] {
+            let r_occ = occluder_radius(r_body);
+            assert!(
+                r_occ > r_body + 1.0,
+                "{nome}: occluder_radius ({r_occ}) deve eccedere body.radius ({r_body})"
+            );
+            let d = (pos[0] * pos[0] + pos[1] * pos[1]).sqrt();
+            let axis = [pos[0] / d, pos[1] / d];
+            let perp = [-axis[1], axis[0]];
+
+            let t_close = crate::systems::shadow_gizmos::umbra_closing_distance(r_body, r_sun, d)
+                .expect("umbra convergente");
+            let t_tan = r_body * r_body / t_close;
+            let b_tan = r_body * (1.0f32 - (r_body / t_close).powi(2)).sqrt();
+            assert!(
+                (t_tan.hypot(b_tan) - r_body).abs() < 1e-3,
+                "{nome}: punto di tangenza atteso su r={r_body}, ottenuto {}",
+                t_tan.hypot(b_tan)
+            );
+
+            let (_gialli, rossi) = crate::systems::shadow_gizmos::cone_gizmo_segments(
+                Vec2::new(pos[0], pos[1]),
+                r_body,
+                Vec2::ZERO,
+                r_sun,
+                3000.0,
+            );
+            let start_l = rossi[0].0;
+            let dist_gizmo = start_l.distance(Vec2::new(pos[0], pos[1]));
+            assert!(
+                (dist_gizmo - r_body).abs() < 1e-2,
+                "{nome}: il gizmo parte a distanza {dist_gizmo} invece di {r_body}"
+            );
+            let p_tan_world = Vec2::new(
+                pos[0] + axis[0] * t_tan + perp[0] * b_tan,
+                pos[1] + axis[1] * t_tan + perp[1] * b_tan,
+            );
+            assert!(
+                start_l.distance(p_tan_world) < 1e-2,
+                "{nome}: gizmo start_l {start_l:?} != p_tan {p_tan_world:?}"
+            );
+
+            let luce = Luce {
+                pos: STELLA_POS,
+                color: STELLA_COLORE,
+                halo: HALO,
+                intensity: LUCE_INTENSITA,
+                radius: LUCE_RAGGIO,
+                falloff_id: 2,
+                falloff_intensity: LUCE_FADE,
+                core_radius: r_sun,
+                core_boost: LUCE_CORE_BOOST,
+            };
+            let occ = Occluder {
+                pos,
+                raggio: r_occ,
+                raggio_corpo: r_body,
+                z: -d,
+                opacity: 1.0,
+            };
+
+            let world_at = |t: f32, b: f32| -> [f32; 2] {
+                [
+                    pos[0] + axis[0] * t + perp[0] * b,
+                    pos[1] + axis[1] * t + perp[1] * b,
+                ]
+            };
+            let t_just_past = t_tan + 0.05;
+            let (w_just_past, _) =
+                crate::systems::shadow_gizmos::cone_half_widths(r_body, r_sun, d, t_just_past);
+            let inside_body_tan =
+                desmos_round_check(world_at(t_just_past, w_just_past - 0.05), &occ, &luce);
+            assert!(
+                inside_body_tan > 0.99,
+                "{nome}: subito dentro la tangenza su body.radius ({r_body}) deve essere umbra piena, got {inside_body_tan}"
+            );
+
+            // Verifica anche che alla tangenza di occluder_radius (dove prima era 1.0)
+            // l'umbra non sia piu' piena.
+            let t_close_occ = crate::systems::shadow_gizmos::umbra_closing_distance(r_occ, r_sun, d)
+                .expect("umbra occ convergente");
+            let t_tan_occ = r_occ * r_occ / t_close_occ;
+            let b_tan_occ = r_occ * (1.0f32 - (r_occ / t_close_occ).powi(2)).sqrt();
+            let on_occ_tan = desmos_round_check(world_at(t_tan_occ, b_tan_occ - 0.05), &occ, &luce);
+            assert!(
+                on_occ_tan < 0.75,
+                "{nome}: sulla circonferenza di occluder_radius ({r_occ}) NON deve esserci umbra piena, got {on_occ_tan}"
+            );
         }
     }
 
