@@ -2206,6 +2206,60 @@ mod tests {
     }
 
 
+    /// Sovrappone i gizmi rossi dell'umbra (stesse funzioni del gioco) e i
+    /// raggi che vanno dal centro del pianeta ai due punti di TANGENZA
+    /// dell'umbra sulla circonferenza (ciano).
+    fn overlay_gizmo_umbra(
+        buf: &mut [u8],
+        w: usize,
+        h: usize,
+        ppm: f32,
+        centro: [f32; 2],
+        corpo: [f32; 2],
+        r_corpo: f32,
+        r_stella: f32,
+    ) {
+        use bevy::math::Vec2;
+        let px = |q: [f32; 2]| -> [f32; 2] {
+            [
+                (q[0] - centro[0]) * ppm + w as f32 / 2.0,
+                h as f32 / 2.0 - (q[1] - centro[1]) * ppm,
+            ]
+        };
+        let d = (corpo[0] * corpo[0] + corpo[1] * corpo[1]).sqrt();
+        let axis = [corpo[0] / d, corpo[1] / d];
+        let perp = [-axis[1], axis[0]];
+        // la shader usa l'occluder radius (non il raggio visibile del disco)
+        let r = occluder_radius(r_corpo);
+        let r_sun = r_stella * 1.5;
+
+        let (_gialli, rossi) = crate::systems::shadow_gizmos::cone_gizmo_segments(
+            Vec2::new(corpo[0], corpo[1]),
+            r,
+            Vec2::ZERO,
+            r_sun,
+            3000.0,
+        );
+        for (a, b) in rossi {
+            traccia_retta(buf, w, h, px([a.x, a.y]), px([b.x, b.y]), [255, 50, 50]);
+        }
+
+        // punto di tangenza dell'umbra sulla circonferenza del corpo
+        if let Some(t_close) =
+            crate::systems::shadow_gizmos::umbra_closing_distance(r, r_sun, d)
+        {
+            let t_tan = r * r / t_close;
+            let b_tan = r * (1.0f32 - (r / t_close).powi(2)).max(0.0).sqrt();
+            for s in [-1.0f32, 1.0] {
+                let tang = [
+                    corpo[0] + axis[0] * t_tan + perp[0] * b_tan * s,
+                    corpo[1] + axis[1] * t_tan + perp[1] * b_tan * s,
+                ];
+                traccia_retta(buf, w, h, px(corpo), px(tang), [80, 220, 255]);
+            }
+        }
+    }
+
     /// ZOOM SUL PUNTO DELLA CIRCONFERENZA DI ROCKY DOVE IL TERMINATORE TOCCA IL LEMBO:
     /// lì la transizione luce→ombra incontra il bordo del pianeta.
     /// Parametri del preset: Rocky r=50 in (1000,800), stella 300.
@@ -2237,6 +2291,10 @@ mod tests {
         RAGGIO_STELLA_OVR.with(|c| c.set(0.0));
         let p = salva("rocky_zoom_terminatore.png", &buf, w, h);
         println!("RENDER CPU: rocky zoom terminatore -> {}", p.display());
+        let mut ov = buf.clone();
+        overlay_gizmo_umbra(&mut ov, w, h, ppm, centro, rocky, r_rocky, r_stella);
+        let pg = salva("rocky_zoom_terminatore_gizmo.png", &ov, w, h);
+        println!("RENDER CPU: rocky zoom terminatore gizmo -> {}", pg.display());
 
         // secondo punto (l'altro estremo): utile per confronto
         let centro2 = [
@@ -2278,6 +2336,10 @@ mod tests {
             let (buf, _sc, _lm) = render_scena_in(w, h, ppm, beta, centro, LUCE_FADE);
             let p = salva(&format!("beta_zoom_terminatore{tag}.png"), &buf, w, h);
             println!("RENDER CPU: beta zoom terminatore -> {}", p.display());
+            let mut ov = buf.clone();
+            overlay_gizmo_umbra(&mut ov, w, h, ppm, centro, beta, r_beta, STELLA_RAGGIO);
+            let pg = salva(&format!("beta_zoom_terminatore{tag}_gizmo.png"), &ov, w, h);
+            println!("RENDER CPU: beta zoom terminatore gizmo -> {}", pg.display());
         }
     }
 
