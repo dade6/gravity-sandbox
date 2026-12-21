@@ -121,7 +121,18 @@ fn desmos_round_check(pos: vec2f, index: u32) -> f32 {
     }
     let b = abs(dot(q, perp));   // distanza dall'asse del cono
     let r_sun = max(light.core_radius, 0.0);
-    let w_umbra = max(r_body - t * (r_sun - r_body) / d, 0.0);
+    // UMBRA = TANGENTE INTERNA al corpo (non la secante che parte dal
+    // terminatore a t=0): l'apice e' a t_close, la tangente tocca il corpo a
+    // t_tan = r^2/t_close. Sotto t_tan il corpo e' ancora davanti al sole,
+    // quindi niente umbra: prima la retta partiva a t=0 e attraversava il
+    // disco fino a ~2r^2/t_close, lasciando una scheggia nera sul lembo.
+    let t_close_u = r_body * d / max(r_sun - r_body, 0.0001);
+    let t_tan_u = r_body * r_body / max(t_close_u, 0.0001);
+    let w_umbra = if r_sun > r_body && t >= t_tan_u && t < t_close_u {
+        (t_close_u - t) * r_body / sqrt(max(t_close_u * t_close_u - r_body * r_body, 0.0001))
+    } else {
+        0.0
+    };
     // Bordo del cono = silhouette del corpo vista dal centro del sole.
     let w_cone = r_body + t * r_body / d;
     // v0.14.186: bordi morbidi calcolati PRIMA dei rami secchi, altrimenti

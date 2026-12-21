@@ -65,8 +65,31 @@ pub(crate) fn cone_half_widths(r_body: f32, r_sun: f32, d: f32, t: f32) -> (f32,
     if d <= 0.0 {
         return (0.0, r_body);
     }
-    let w_umbra = (r_body - t * (r_sun - r_body) / d).max(0.0);
     let w_cone = r_body + t * r_body / d;
+    let w_umbra = if r_sun > r_body {
+        // UMBRA = TANGENTE INTERNA al corpo, non una secante che parte dal
+        // terminatore. La retta attuale `r − t(r_sun−r)/d` cominciava a
+        // (t=0, b=r) — il punto in cui il terminatore tocca il lembo — e
+        // passava DENTRO il disco fino a uscirne a t ≈ 2r²/t_close: sul bordo
+        // antialiasato (copertura < 1) quella fascia diventava una scheggia
+        // nera che mordeva il lembo illuminato.
+        // Geometria vera: l'apice è a `t_close = r·d/(r_sun − r)` dietro il
+        // centro; la tangente lo unisce a un punto sul cerchio a
+        //   t_tan = r² / t_close          (Beta: 40.3 unità; Rocky: 15.9)
+        // con semilarghezza r·√(1 − (r/t_close)²) e pendenza r/√(t_close² − r²).
+        // Per t < t_tan il corpo è ancora davanti al sole: nessuna umbra.
+        let t_close = r_body * d / (r_sun - r_body);
+        let t_tan = r_body * r_body / t_close;
+        if t < t_tan || t >= t_close {
+            0.0
+        } else {
+            let denom = (t_close * t_close - r_body * r_body).sqrt();
+            (t_close - t) * r_body / denom
+        }
+    } else {
+        // Sole più piccolo del corpo: l'umbra diverge (formula invariata).
+        (r_body - t * (r_sun - r_body) / d).max(0.0)
+    };
     (w_umbra, w_cone)
 }
 
@@ -222,13 +245,43 @@ fn draw_shadow_cone_borders(
 mod tests {
     use super::*;
 
-    /// A t = 0 i due bordi coincidono col raggio del corpo (è il punto di
-    /// partenza di entrambe le formule nella shader).
+    /// A t = 0 il bordo del cono (penombra) parte dal raggio del corpo; l'umbra
+    /// invece è ancora ZERO: la tangente interna tocca il cerchio più dietro.
     #[test]
-    fn both_borders_start_at_the_body_radius() {
-        let (w_umbra, w_cone) = cone_half_widths(120.0, 450.0, 3000.0, 0.0);
-        assert!((w_umbra - 120.0).abs() < 1e-3, "umbra {w_umbra}");
-        assert!((w_cone - 120.0).abs() < 1e-3, "cono {w_cone}");
+    fn cone_starts_at_body_radius_umbra_starts_at_the_tangent() {
+        let (r, r_sun, d) = (120.0_f32, 450.0_f32, 3000.0_f32);
+        let (w_umbra0, w_cone0) = cone_half_widths(r, r_sun, d, 0.0);
+        assert!(w_umbra0.abs() < 1e-6, "umbra a t=0 deve essere 0: {w_umbra0}");
+        assert!((w_cone0 - r).abs() < 1e-3, "cono {w_cone0}");
+
+        let t_close = umbra_closing_distance(r, r_sun, d).expect("umbra convergente");
+        let t_tan = r * r / t_close;
+        assert!((t_tan - 13.2).abs() < 0.01, "t_tan {t_tan}");
+        // sotto t_tan nessuna umbra
+        assert!(cone_half_widths(r, r_sun, d, t_tan * 0.5).0.abs() < 1e-6);
+        // al punto di tangenza: semilarghezza r·√(1−(r/t_close)²)
+        let atteso = r * (1.0 - (r / t_close) * (r / t_close)).sqrt();
+        let w_tan = cone_half_widths(r, r_sun, d, t_tan).0;
+        assert!((w_tan - atteso).abs() < 1e-3, "w(t_tan) {w_tan}, atteso {atteso}");
+        // la retta (t_close,0)–(t_tan,w_tan) è TANGENTE: distanza della retta
+        // dal centro == r
+        let dirq = (t_close - t_tan).hypot(w_tan);
+        let dist_centro = (t_close * w_tan) / dirq;
+        assert!((dist_centro - r).abs() < 0.05, "distanza retta-centro {dist_centro}, r {r}");
+    }
+
+    /// RETTA UMBRA: per t ≥ t_tan la semilarghezza è (t_close−t)·r/√(t_close²−r²),
+    /// una retta che si annulla esattamente a t_close.
+    #[test]
+    fn umbra_is_a_tangent_line_to_the_apex() {
+        let (r, r_sun, d) = (120.0_f32, 450.0_f32, 3000.0_f32);
+        let t_close = umbra_closing_distance(r, r_sun, d).expect("convergente");
+        let pendio = r / (t_close * t_close - r * r).sqrt();
+        for &t in &[t_close * 0.2, t_close * 0.5, t_close * 0.9] {
+            let (w, _) = cone_half_widths(r, r_sun, d, t);
+            let atteso = (t_close - t) * pendio;
+            assert!((w - atteso).abs() < 1e-3, "t {t}: w {w} atteso {atteso}");
+        }
     }
 
     /// Le due rette del cono devono essere TANGENTI al corpo, non passare per
