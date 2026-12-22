@@ -985,6 +985,22 @@ mod tests {
         //   solare: con r_sun=450 il cono era ~2× troppo largo rispetto al
         //   calcolatore di riferimento;
         // - la penombra scende a 0 esattamente sul bordo (nessuno scalino).
+        // v0.14.223: select(falso, vero, cond) restituisce `vero` se cond e'
+        // vero. La w_umbra DEVE avere 0 come PRIMO argomento (fuori umbra) e
+        // la silhouette/tangente come secondo (dentro): con l'ordine invertito
+        // la shader azzerava l'umbra e a schermo restava una striscia sottile.
+        assert!(
+            body.contains(
+                "let w_silhouette = select(w_limb, w_tang, t >= t_tan_u);"
+            ),
+            "w_silhouette: select(w_limb, w_tang, cond) — w_tang se t >= t_tan"
+        );
+        assert!(
+            body.contains(
+                "let w_umbra = select(0.0, w_silhouette, (r_sun > r_body) && (t < t_close_u));"
+            ),
+            "w_umbra: select(0.0, w_silhouette, cond) — argomento 0 = fuori umbra"
+        );
         assert!(
             body.contains("let w_cone = r_body + t * r_body / d;"),
             "bordo del cono non è la silhouette dal centro del sole: con un \

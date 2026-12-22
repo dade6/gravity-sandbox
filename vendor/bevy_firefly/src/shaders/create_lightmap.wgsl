@@ -134,16 +134,15 @@ fn desmos_round_check(pos: vec2f, index: u32) -> f32 {
     //    agganciata al lembo dal terminatore fino al punto di tangenza;
     //  - t_tan <= t < t_close: la TANGENTE interna al corpo, che si innesta
     //    sulla silhouette con la stessa pendenza (e' tangente).
-    // WGSL non ha if-espressione: select annidati; entrambi i rami sono
-    // valutati, quindi i max(...) proteggono sqrt e divisore.
+    // WGSL non ha if-espressione: select(falso, vero, cond) -> vero se cond.
+    // (Nel 222 l'ordine era invertito: dentro l'umbra tornava 0 e il cono
+    // sembrava una striscia sottile; il CPU test non lo vedeva perche' la
+    // replica usa la Rust cone_half_widths. Qui la riga e' anche nel gate naga.)
     let w_limb = sqrt(max(r_body * r_body - t * t, 0.0));
     let w_tang = (t_close_u - t) * r_body
         / sqrt(max(t_close_u * t_close_u - r_body * r_body, 0.0001));
-    let w_umbra = select(
-        select(w_limb, w_tang, t >= t_tan_u),
-        0.0,
-        (r_sun > r_body) && (t < t_close_u),
-    );
+    let w_silhouette = select(w_limb, w_tang, t >= t_tan_u);
+    let w_umbra = select(0.0, w_silhouette, (r_sun > r_body) && (t < t_close_u));
     // Bordo del cono = silhouette del corpo vista dal centro del sole.
     let w_cone = r_body + t * r_body / d;
     // v0.14.186: bordi morbidi calcolati PRIMA dei rami secchi, altrimenti
