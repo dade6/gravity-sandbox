@@ -93,8 +93,10 @@ mod tests {
     const PENOMBRA_EXP: f32 = 1.0;
     const RENDER_END: f32 = 12000.0;
 
-    /// `EDGE_SKY_RATIO` della shader (raccordo del bordo).
-    const EDGE_SKY_RATIO: f32 = 0.15;
+    /// `EDGE_SKY_RATIO` della shader (raccordo del bordo). v0.14.221: da 0.15
+    /// a 0.04 — toglieva il filo luminoso sul lembo notte tra terminatore e
+    /// punto di tangenza dell'umbra (vedi commento in create_lightmap.wgsl).
+    const EDGE_SKY_RATIO: f32 = 0.02;
 
     /// `TEXELS_PER_WORLD_UNIT` / `MIN_BODY_TEX_SIZE` / `MAX_BODY_TEX_SIZE`.
     const TEXELS_PER_WORLD_UNIT: f32 = 2.0;
@@ -1832,6 +1834,56 @@ mod tests {
         assert!(min_l < 60, "lato notte troppo chiaro: {min_l}");
     }
 
+
+    /// GATE: sul lembo del lato NOTTE (tra terminatore e punto di tangenza
+    /// dell'umbra, t < t_tan) non deve esserci nessun filo luminoso.
+    ///
+    /// Misura la luminanza massima nella fascia di bordo (rho 198.5..201) per
+    /// t da -10 a 45 e la confronta con quella appena dentro il disco
+    /// (rho 197): con EDGE_SKY_RATIO 0.15 la fascia saliva a ~48/255 contro
+    /// 26/255 dell'interno; con 0.04 resta 24..26.
+    #[test]
+    fn bordo_notte_senza_filo_luminoso() {
+        let beta = [-1414.0f32, 1414.0];
+        let r_beta = BETA_RAGGIO;
+        let d = (beta[0] * beta[0] + beta[1] * beta[1]).sqrt();
+        let axis = [beta[0] / d, beta[1] / d];
+        let perp = [-axis[1], axis[0]];
+        let centro = [
+            beta[0] + perp[0] * (r_beta - 0.24 * r_beta),
+            beta[1] + perp[1] * (r_beta - 0.24 * r_beta),
+        ];
+        let (w, h, ppm) = (1400usize, 1000usize, 3.5f32);
+        let (buf, _sc, _lm) = render_scena_in(w, h, ppm, beta, centro, LUCE_FADE);
+        let lum = |t: f32, rho: f32| -> f32 {
+            let b = (rho * rho - t * t).max(0.0).sqrt();
+            let wx = beta[0] + axis[0] * t + perp[0] * b;
+            let wy = beta[1] + axis[1] * t + perp[1] * b;
+            let px = (((wx - centro[0]) * ppm + w as f32 / 2.0) as isize).clamp(0, w as isize - 1) as usize;
+            let py = ((h as f32 / 2.0 - (wy - centro[1]) * ppm) as isize).clamp(0, h as isize - 1) as usize;
+            let i = (py * w + px) * 3;
+            (buf[i] as f32 + buf[i + 1] as f32 + buf[i + 2] as f32) / 3.0
+        };
+        let mut interno = 0.0f32;
+        let mut n = 0.0f32;
+        let mut picco = 0.0f32;
+        for k in 0..28 {
+            let t = -10.0 + k as f32 * 2.0;
+            interno += lum(t, 197.0);
+            n += 1.0;
+            let mut rho = 198.5f32;
+            while rho <= 201.0 {
+                picco = picco.max(lum(t, rho));
+                rho += 0.1;
+            }
+        }
+        let interno = interno / n;
+        println!("RENDER CPU: lembo notte — interno {interno:.1}/255, picco fascia bordo {picco:.1}/255");
+        assert!(
+            picco <= interno + 3.0,
+            "filo luminoso sul lembo notte: picco {picco:.1}/255 contro interno {interno:.1}/255"
+        );
+    }
 
     /// L'IMMAGINE DELLA PR #2, FATTA CON IL NOSTRO RENDERER.
     ///

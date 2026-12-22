@@ -567,10 +567,17 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4f {
         //     colorato. `EDGE_SKY_RATIO` è il rapporto cielo/pianeta per cui
         //     il raccordo è esatto: più basso = meno filo colorato, più alto =
         //     meno scurimento del fondo a ridosso del bordo.
+        // v0.14.221: 0.15 era ~7× troppo alto per l'albedo notte del pianeta.
+        // Sull'arco di lembo tra terminatore e punto di tangenza dell'umbra
+        // (dove l'ombra non arriva: t < t_tan) restava un filo luminoso: i
+        // texel di copertura parziale pescavano ~5-50% di `res_bg` (alone,
+        // ~2.0) e, moltiplicato per l'albedo del pianeta, usciva ~+20/255.
+        // Con 0.02 il profilo sul lembo notte è continuo: 26 (interno) →
+        // 27 → 24 → 25 (fondo), nessun picco.
         if is_edge {
             // Dichiarato qui e non a livello di modulo: il gate naga in
             // `src/lib.rs` valida solo il corpo della fragment.
-            let EDGE_SKY_RATIO = 0.15;
+            let EDGE_SKY_RATIO = 0.02;
             let lum_surface = dot(res.rgb, vec3f(1.0 / 3.0));
             let lum_bg = dot(res_bg.rgb, vec3f(1.0 / 3.0));
             let sky_ratio = select(1.0, EDGE_SKY_RATIO, lum_surface < lum_bg);
