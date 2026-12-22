@@ -129,13 +129,20 @@ fn desmos_round_check(pos: vec2f, index: u32) -> f32 {
     // disco fino a ~2r^2/t_close, lasciando una scheggia nera sul lembo.
     let t_close_u = r_body * d / max(r_sun - r_body, 0.0001);
     let t_tan_u = r_body * r_body / max(t_close_u, 0.0001);
-    // WGSL non ha if-espressione: `select(0, formula, cond)`. Entrambi i rami
-    // sono valutati, quindi i max(...) proteggono sqrt e divisore.
-    let umbra_attiva = (r_sun > r_body) && (t >= t_tan_u) && (t < t_close_u);
+    // Bordo interno dell'ombra (v0.14.222):
+    //  - t < t_tan: la SILHOUETTE del corpo, b = sqrt(r^2 - t^2). L'ombra resta
+    //    agganciata al lembo dal terminatore fino al punto di tangenza;
+    //  - t_tan <= t < t_close: la TANGENTE interna al corpo, che si innesta
+    //    sulla silhouette con la stessa pendenza (e' tangente).
+    // WGSL non ha if-espressione: select annidati; entrambi i rami sono
+    // valutati, quindi i max(...) proteggono sqrt e divisore.
+    let w_limb = sqrt(max(r_body * r_body - t * t, 0.0));
+    let w_tang = (t_close_u - t) * r_body
+        / sqrt(max(t_close_u * t_close_u - r_body * r_body, 0.0001));
     let w_umbra = select(
+        select(w_limb, w_tang, t >= t_tan_u),
         0.0,
-        (t_close_u - t) * r_body / sqrt(max(t_close_u * t_close_u - r_body * r_body, 0.0001)),
-        umbra_attiva,
+        (r_sun > r_body) && (t < t_close_u),
     );
     // Bordo del cono = silhouette del corpo vista dal centro del sole.
     let w_cone = r_body + t * r_body / d;

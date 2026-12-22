@@ -80,8 +80,14 @@ pub(crate) fn cone_half_widths(r_body: f32, r_sun: f32, d: f32, t: f32) -> (f32,
         // Per t < t_tan il corpo è ancora davanti al sole: nessuna umbra.
         let t_close = r_body * d / (r_sun - r_body);
         let t_tan = r_body * r_body / t_close;
-        if t < t_tan || t >= t_close {
+        if t >= t_close {
             0.0
+        } else if t < t_tan {
+            // Sotto la tangenza il bordo interno dell'ombra e' la silhouette
+            // del corpo (b = sqrt(r^2 - t^2)): l'ombra resta AGGANCIATA al
+            // lembo dal terminatore fino al punto di tangenza, e li' si
+            // innesta nel cono tangente.
+            (r_body * r_body - t * t).max(0.0).sqrt()
         } else {
             let denom = (t_close * t_close - r_body * r_body).sqrt();
             (t_close - t) * r_body / denom
@@ -245,20 +251,27 @@ fn draw_shadow_cone_borders(
 mod tests {
     use super::*;
 
-    /// A t = 0 il bordo del cono (penombra) parte dal raggio del corpo; l'umbra
-    /// invece è ancora ZERO: la tangente interna tocca il cerchio più dietro.
+    /// v0.14.222: il bordo interno dell'umbra segue la SILHOUETTE del corpo
+    /// (b = √(r²−t²)) dal terminatore (t=0, w=r) fino al punto di tangenza, poi
+    /// prosegue come TANGENTE interna al corpo fino all'apice. I due tratti si
+    /// innestano con la stessa pendenza (tangente → C1).
     #[test]
-    fn cone_starts_at_body_radius_umbra_starts_at_the_tangent() {
+    fn umbra_follows_the_limb_until_the_tangent_then_the_line() {
         let (r, r_sun, d) = (120.0_f32, 450.0_f32, 3000.0_f32);
         let (w_umbra0, w_cone0) = cone_half_widths(r, r_sun, d, 0.0);
-        assert!(w_umbra0.abs() < 1e-6, "umbra a t=0 deve essere 0: {w_umbra0}");
+        assert!((w_umbra0 - r).abs() < 1e-3, "umbra a t=0 deve valere r: {w_umbra0}");
         assert!((w_cone0 - r).abs() < 1e-3, "cono {w_cone0}");
 
         let t_close = umbra_closing_distance(r, r_sun, d).expect("umbra convergente");
         let t_tan = r * r / t_close;
         assert!((t_tan - 13.2).abs() < 0.01, "t_tan {t_tan}");
-        // sotto t_tan nessuna umbra
-        assert!(cone_half_widths(r, r_sun, d, t_tan * 0.5).0.abs() < 1e-6);
+
+        // per t < t_tan: silhouette del corpo
+        for &t in &[t_tan * 0.25, t_tan * 0.5, t_tan * 0.9] {
+            let (w, _) = cone_half_widths(r, r_sun, d, t);
+            let atteso = (r * r - t * t).sqrt();
+            assert!((w - atteso).abs() < 1e-3, "t {t}: w {w} != silhouette {atteso}");
+        }
         // al punto di tangenza: semilarghezza r·√(1−(r/t_close)²)
         let atteso = r * (1.0 - (r / t_close) * (r / t_close)).sqrt();
         let w_tan = cone_half_widths(r, r_sun, d, t_tan).0;
@@ -268,6 +281,10 @@ mod tests {
         let dirq = (t_close - t_tan).hypot(w_tan);
         let dist_centro = (t_close * w_tan) / dirq;
         assert!((dist_centro - r).abs() < 0.05, "distanza retta-centro {dist_centro}, r {r}");
+        // continuità di pendenza al punto di innesto (accordo C1)
+        let dw_limb = -t_tan / (r * r - t_tan * t_tan).sqrt();
+        let dw_line = -r / (t_close * t_close - r * r).sqrt();
+        assert!((dw_limb - dw_line).abs() < 1e-3, "pendenza {dw_limb} vs {dw_line}");
     }
 
     /// RETTA UMBRA: per t ≥ t_tan la semilarghezza è (t_close−t)·r/√(t_close²−r²),
