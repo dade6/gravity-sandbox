@@ -2207,6 +2207,50 @@ mod tests {
     ///   w_cone(t)  = r + t·r/d                      → giallo
     /// più la croce rossa dove l'umbra si chiude (t_close = r·d/(r_sun − r)).
     /// Stesse convenzioni del gizmo "Bordi" (rosso/giallo) del sandbox.
+    /// Rocky tutto in frame (disco intero) con TUTTI i gizmo del gioco:
+    /// giallo = bordo del cono (silhouette), rosso = bordo umbra + croce al P_intersect.
+    #[test]
+    fn rocky_intero_con_gizmo() {
+        use bevy::math::Vec2;
+        let r_rocky = 50.0f32;
+        let rocky = [1000.0f32, 800.0];
+        let r_stella = 300.0f32;
+        let r_sun = r_stella * 1.5;
+        let d = (rocky[0] * rocky[0] + rocky[1] * rocky[1]).sqrt();
+        let axis = [rocky[0] / d, rocky[1] / d];
+
+        let (w, h, ppm) = (1400usize, 1000usize, 2.2f32);
+        let centro = [rocky[0] + axis[0] * 60.0, rocky[1] + axis[1] * 60.0];
+
+        RAGGIO_CORPO.with(|c| c.set(r_rocky));
+        RAGGIO_STELLA_OVR.with(|c| c.set(r_stella));
+        let (mut buf, _sc, _lm) = render_scena_in(w, h, ppm, rocky, centro, LUCE_FADE);
+        RAGGIO_CORPO.with(|c| c.set(0.0));
+        RAGGIO_STELLA_OVR.with(|c| c.set(0.0));
+
+        let px = |p: Vec2| -> [f32; 2] {
+            [
+                (p.x - centro[0]) * ppm + w as f32 / 2.0,
+                h as f32 / 2.0 - (p.y - centro[1]) * ppm,
+            ]
+        };
+        let (gialli, rossi) = crate::systems::shadow_gizmos::cone_gizmo_segments(
+            Vec2::new(rocky[0], rocky[1]),
+            r_rocky,
+            Vec2::ZERO,
+            r_sun,
+            3000.0,
+        );
+        for (a, b) in gialli {
+            traccia_retta(&mut buf, w, h, px(a), px(b), [255, 220, 60]);
+        }
+        for (a, b) in rossi {
+            traccia_retta(&mut buf, w, h, px(a), px(b), [255, 50, 50]);
+        }
+        let p = salva("rocky_intero_gizmo.png", &buf, w, h);
+        println!("RENDER CPU: Rocky intero con gizmo -> {}", p.display());
+    }
+
     #[test]
     fn cono_rocky_con_bordi_calcolati() {
         use bevy::math::Vec2;
