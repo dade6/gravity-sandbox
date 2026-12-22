@@ -129,11 +129,14 @@ fn desmos_round_check(pos: vec2f, index: u32) -> f32 {
     // disco fino a ~2r^2/t_close, lasciando una scheggia nera sul lembo.
     let t_close_u = r_body * d / max(r_sun - r_body, 0.0001);
     let t_tan_u = r_body * r_body / max(t_close_u, 0.0001);
-    let w_umbra = if r_sun > r_body && t >= t_tan_u && t < t_close_u {
-        (t_close_u - t) * r_body / sqrt(max(t_close_u * t_close_u - r_body * r_body, 0.0001))
-    } else {
-        0.0
-    };
+    // WGSL non ha if-espressione: `select(0, formula, cond)`. Entrambi i rami
+    // sono valutati, quindi i max(...) proteggono sqrt e divisore.
+    let umbra_attiva = (r_sun > r_body) && (t >= t_tan_u) && (t < t_close_u);
+    let w_umbra = select(
+        0.0,
+        (t_close_u - t) * r_body / sqrt(max(t_close_u * t_close_u - r_body * r_body, 0.0001)),
+        umbra_attiva,
+    );
     // Bordo del cono = silhouette del corpo vista dal centro del sole.
     let w_cone = r_body + t * r_body / d;
     // v0.14.186: bordi morbidi calcolati PRIMA dei rami secchi, altrimenti

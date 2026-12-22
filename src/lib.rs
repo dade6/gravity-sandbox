@@ -968,6 +968,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn shadow_v2_cone_is_valid_wgsl() {
         let raw = std::fs::read_to_string("vendor/bevy_firefly/src/shaders/create_lightmap.wgsl")
             .expect("vendor shader");
