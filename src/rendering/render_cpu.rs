@@ -537,13 +537,39 @@ mod tests {
         };
         let v_umbra = 1.0 * p_umbra + v_pen * (1.0 - p_umbra);
 
+        // --- variante 3: punta ARROTONDATA (cappuccio di raggio RR centrato
+        // sull'asse, tangente ai due lati del cono). Il campo dentro/sotto e'
+        // la distanza dal bordo (w - b) lungo i lati e (RR - dist) nel
+        // cappuccio; la solita rampa `wipe` sfuma verso la penombra.
+        let variante = PUNTA_VARIANTE.with(|c| c.get());
+        if variante == 3 && closed {
+            let pend = r_body / ((t_close * t_close - r_body * r_body).max(1e-6)).sqrt();
+            let sin_t = pend / (1.0 + pend * pend).sqrt();
+            let rr = 4.0f32;
+            let t_c = t_close - rr / sin_t;
+            let d_in = if t <= t_c {
+                w_umbra - b
+            } else {
+                rr - ((t - t_c) * (t - t_c) + b * b).sqrt()
+            };
+            let wipe3 = (soft_w.min(band * 0.5)).max(0.0001);
+            let outer3 = 1.0 - smoothstep(w_cone - wipe3, w_cone, b);
+            let k = smoothstep(0.0, 1.0, (-d_in / wipe3).clamp(0.0, 1.0));
+            let val = 1.0 * (1.0 - k) + v_pen * outer3 * k;
+            return if b >= w_cone { 0.0 } else { clampf(val, 0.0, 1.0) };
+        }
+
         let mut v = v_base;
         if soft_w > 0.0001 {
             let wipe = soft_w.min(band * 0.5);
             let outer = 1.0 - smoothstep(w_cone - wipe, w_cone, b);
             v *= outer;
             let w_umbra_eff = w_umbra.max(0.0);
-            let wipe_in = wipe.min(w_umbra_eff.max(0.0001));
+            let wipe_in = if variante == 2 {
+                wipe
+            } else {
+                wipe.min(w_umbra_eff.max(0.0001))
+            };
             let inner = smoothstep(w_umbra_eff, w_umbra_eff + wipe_in, b);
             v = v_umbra * (1.0 - inner) + v * inner;
         }
@@ -910,6 +936,14 @@ mod tests {
             }
         }
         out
+    }
+
+    thread_local! {
+        /// Variante dimostrativa della PUNTA dell'umbra (solo CPU/prova):
+        /// 0 = comportamento v0.14.224 (wipe_in = min(wipe, w_umbra)),
+        /// 2 = rampa fissa (sfumatura uniforme, punta troncata a t_close),
+        /// 3 = rampa fissa + punta ARROTONDATA (cappuccio circolare r=4 u).
+        static PUNTA_VARIANTE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     }
 
     thread_local! {
@@ -2209,6 +2243,31 @@ mod tests {
     ///   w_cone(t)  = r + t·r/d                      → giallo
     /// più la croce rossa dove l'umbra si chiude (t_close = r·d/(r_sun − r)).
     /// Stesse convenzioni del gizmo "Bordi" (rosso/giallo) del sandbox.
+    /// Prove della punta del cono (varianti 2 e 3): stessa inquadratura di
+    /// `rocky_intero_senza_gizmo`, senza gizmo.
+    #[test]
+    fn punta_varianti_prova() {
+        let r_rocky = 50.0f32;
+        let rocky = [1000.0f32, 800.0];
+        let r_stella = 300.0f32;
+        let d = (rocky[0] * rocky[0] + rocky[1] * rocky[1]).sqrt();
+        let axis = [rocky[0] / d, rocky[1] / d];
+        let (w, h, ppm) = (1400usize, 1000usize, 2.2f32);
+        let centro = [rocky[0] + axis[0] * 60.0, rocky[1] + axis[1] * 60.0];
+
+        for (variante, nome) in [(2u8, "rocky_intero_v2_rampa_fissa.png"), (3u8, "rocky_intero_v3_punta_arrotondata.png")] {
+            PUNTA_VARIANTE.with(|c| c.set(variante));
+            RAGGIO_CORPO.with(|c| c.set(r_rocky));
+            RAGGIO_STELLA_OVR.with(|c| c.set(r_stella));
+            let (buf, _sc, _lm) = render_scena_in(w, h, ppm, rocky, centro, LUCE_FADE);
+            RAGGIO_CORPO.with(|c| c.set(0.0));
+            RAGGIO_STELLA_OVR.with(|c| c.set(0.0));
+            PUNTA_VARIANTE.with(|c| c.set(0));
+            let p = salva(nome, &buf, w, h);
+            println!("RENDER CPU: variante {variante} -> {}", p.display());
+        }
+    }
+
     /// Stessa inquadratura di `rocky_intero_con_gizmo` ma SENZA gizmo.
     #[test]
     fn rocky_intero_senza_gizmo() {
