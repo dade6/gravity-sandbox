@@ -2243,28 +2243,55 @@ mod tests {
     ///   w_cone(t)  = r + t·r/d                      → giallo
     /// più la croce rossa dove l'umbra si chiude (t_close = r·d/(r_sun − r)).
     /// Stesse convenzioni del gizmo "Bordi" (rosso/giallo) del sandbox.
-    /// Prove della punta del cono (varianti 2 e 3): stessa inquadratura di
-    /// `rocky_intero_senza_gizmo`, senza gizmo.
+    /// Prove della punta del cono (0 = v0.14.224 attuale, 2 = rampa fissa,
+    /// 3 = punta arrotondata), stessa inquadratura di `rocky_intero_con_gizmo`
+    /// e CON i gizmo (gialli cono + rossi umbra e croce) per confronto.
     #[test]
     fn punta_varianti_prova() {
+        use bevy::math::Vec2;
         let r_rocky = 50.0f32;
         let rocky = [1000.0f32, 800.0];
         let r_stella = 300.0f32;
+        let r_sun = r_stella * 1.5;
         let d = (rocky[0] * rocky[0] + rocky[1] * rocky[1]).sqrt();
         let axis = [rocky[0] / d, rocky[1] / d];
         let (w, h, ppm) = (1400usize, 1000usize, 2.2f32);
         let centro = [rocky[0] + axis[0] * 60.0, rocky[1] + axis[1] * 60.0];
 
-        for (variante, nome) in [(2u8, "rocky_intero_v2_rampa_fissa.png"), (3u8, "rocky_intero_v3_punta_arrotondata.png")] {
+        let px = |p: Vec2| -> [f32; 2] {
+            [
+                (p.x - centro[0]) * ppm + w as f32 / 2.0,
+                h as f32 / 2.0 - (p.y - centro[1]) * ppm,
+            ]
+        };
+        let (gialli, rossi) = crate::systems::shadow_gizmos::cone_gizmo_segments(
+            Vec2::new(rocky[0], rocky[1]),
+            r_rocky,
+            Vec2::ZERO,
+            r_sun,
+            3000.0,
+        );
+
+        for (variante, nome) in [
+            (0u8, "rocky_v0_attuale_gizmo.png"),
+            (2u8, "rocky_v2_rampa_fissa_gizmo.png"),
+            (3u8, "rocky_v3_punta_arrotondata_gizmo.png"),
+        ] {
             PUNTA_VARIANTE.with(|c| c.set(variante));
             RAGGIO_CORPO.with(|c| c.set(r_rocky));
             RAGGIO_STELLA_OVR.with(|c| c.set(r_stella));
-            let (buf, _sc, _lm) = render_scena_in(w, h, ppm, rocky, centro, LUCE_FADE);
+            let (mut buf, _sc, _lm) = render_scena_in(w, h, ppm, rocky, centro, LUCE_FADE);
             RAGGIO_CORPO.with(|c| c.set(0.0));
             RAGGIO_STELLA_OVR.with(|c| c.set(0.0));
             PUNTA_VARIANTE.with(|c| c.set(0));
+            for &(a, b) in &gialli {
+                traccia_retta(&mut buf, w, h, px(a), px(b), [255, 220, 60]);
+            }
+            for &(a, b) in &rossi {
+                traccia_retta(&mut buf, w, h, px(a), px(b), [255, 50, 50]);
+            }
             let p = salva(nome, &buf, w, h);
-            println!("RENDER CPU: variante {variante} -> {}", p.display());
+            println!("RENDER CPU: variante {variante} con gizmo -> {}", p.display());
         }
     }
 
