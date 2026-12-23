@@ -527,8 +527,9 @@ mod tests {
         let closed = r_sun > r_body;
         let t_close = crate::systems::shadow_gizmos::umbra_closing_distance(r_body, r_sun, d)
             .unwrap_or(1.0e9);
-        let taper_t = clampf(t_close * 0.15, 20.0, 200.0);
-        let p_umbra = smoothstep(0.0, 1.0, clampf((t_close - t) / taper_t, 0.0, 1.0));
+        // v0.14.224: niente dissolvenza prima della punta (vedi shader).
+        let _taper_t = clampf(t_close * 0.15, 20.0, 200.0);
+        let p_umbra = if t < t_close { 1.0 } else { 0.0 };
         let v_pen = if flat_on > 0.5 {
             clampf(p, 0.0, 1.0)
         } else {
@@ -542,7 +543,8 @@ mod tests {
             let outer = 1.0 - smoothstep(w_cone - wipe, w_cone, b);
             v *= outer;
             let w_umbra_eff = w_umbra.max(0.0);
-            let inner = smoothstep(w_umbra_eff, w_umbra_eff + wipe.max(0.0001), b);
+            let wipe_in = wipe.min(w_umbra_eff.max(0.0001));
+            let inner = smoothstep(w_umbra_eff, w_umbra_eff + wipe_in, b);
             v = v_umbra * (1.0 - inner) + v * inner;
         }
 
@@ -2540,6 +2542,63 @@ mod tests {
             assert!(
                 on_occ_tan < 0.75,
                 "{nome}: sulla circonferenza di occluder_radius ({r_occ}) NON deve esserci umbra piena, got {on_occ_tan}"
+            );
+        }
+    }
+
+
+    /// v0.14.224: il nero dell'umbra deve arrivare FINO all'apice (la croce),
+    /// non spegnersi prima. Fino alla 223 `p_umbra` scendeva a 0 negli ultimi
+    /// `taper_t` = 15% di t_close (Rocky: 24 unità -> il nero finiva 24 unità
+    /// prima della punta e il cono sembrava troncato).
+    #[test]
+    fn umbra_piena_fino_alla_punta() {
+        for (nome, pos, r_body, r_sun) in [
+            ("Beta", [-1414.0f32, 1414.0], BETA_RAGGIO, STELLA_RAGGIO * 1.5),
+            ("Rocky", [1000.0f32, 800.0], 50.0, 300.0 * 1.5),
+        ] {
+            let d = (pos[0] * pos[0] + pos[1] * pos[1]).sqrt();
+            let axis = [pos[0] / d, pos[1] / d];
+            let perp = [-axis[1], axis[0]];
+            let luce = Luce {
+                pos: STELLA_POS,
+                color: STELLA_COLORE,
+                halo: HALO,
+                intensity: LUCE_INTENSITA,
+                radius: LUCE_RAGGIO,
+                falloff_id: 2,
+                falloff_intensity: LUCE_FADE,
+                core_radius: r_sun,
+                core_boost: LUCE_CORE_BOOST,
+            };
+            let occ = Occluder {
+                pos,
+                raggio: occluder_radius(r_body),
+                raggio_corpo: r_body,
+                z: -d,
+                opacity: 1.0,
+            };
+            let world_at = |t: f32, b: f32| -> [f32; 2] {
+                [
+                    pos[0] + axis[0] * t + perp[0] * b,
+                    pos[1] + axis[1] * t + perp[1] * b,
+                ]
+            };
+            let t_close = crate::systems::shadow_gizmos::umbra_closing_distance(r_body, r_sun, d)
+                .expect("umbra convergente");
+            for frac in [0.5f32, 0.8, 0.9, 0.97, 0.995] {
+                let t = t_close * frac;
+                let v = desmos_round_check(world_at(t, 0.0), &occ, &luce);
+                assert!(
+                    v > 0.999,
+                    "{nome}: a t={t:.1} ({frac} di t_close={t_close:.1}) l'asse deve essere nero pieno, got {v}"
+                );
+            }
+            // appena oltre la punta l'umbra sparisce (resta la penombra)
+            let v_after = desmos_round_check(world_at(t_close * 1.05, 0.0), &occ, &luce);
+            assert!(
+                v_after < 0.6,
+                "{nome}: oltre la punta l'umbra deve sparire, got {v_after}"
             );
         }
     }

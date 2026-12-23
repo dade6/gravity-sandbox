@@ -1031,16 +1031,26 @@ mod tests {
             "rampa esterna: deve partire dentro il cono e finire sul bordo"
         );
         assert!(
-            body.contains("smoothstep(w_umbra_eff, w_umbra_eff + max(wipe, 0.0001), b)"),
+            body.contains("let wipe_in = min(wipe, max(w_umbra_eff, 0.0001));"),
+            "v0.14.224: la rampa interna si stringe con l'umbra vicino alla punta"
+        );
+        assert!(
+            body.contains("smoothstep(w_umbra_eff, w_umbra_eff + wipe_in, b)"),
             "rampa interna: deve partire dal bordo dell'umbra, non prima"
         );
         // v0.14.191: la punta non deve essere TRONCATA. Il peso `p_umbra`
         // spegne l'umbra gradualmente negli ultimi `taper_t` unità prima
         // della chiusura. Senza, il valore salta 1.0 -> penombra in un pixel
         // (misurato 0.550 sull'asse) e si vede il taglio netto alla punta.
+        // v0.14.224: il peso della punta NON deve spegnere l'umbra prima
+        // dell'apice (rocky: 24 u prima della croce -> cono troncato).
         assert!(
-            body.contains("let p_umbra = smoothstep(0.0, 1.0, clamp((t_close - t) / taper_t, 0.0, 1.0));"),
-            "manca il peso in `t` che ammorbidisce la punta del cono"
+            body.contains("let p_umbra = select(0.0, 1.0, t < t_close);"),
+            "p_umbra: nero pieno fino a t_close, zero solo oltre la punta"
+        );
+        assert!(
+            !code_only.contains("taper_t"),
+            "taper_t non deve più comparire: era la dissolvenza pre-punta"
         );
         // v0.14.192: il ramo dell'umbra NON deve più uscire con `return 1.0`
         // secco quando la sfumatura è attiva: buttava via `v_umbra` e la parte

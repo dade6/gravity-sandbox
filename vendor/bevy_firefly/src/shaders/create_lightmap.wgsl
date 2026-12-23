@@ -174,10 +174,14 @@ fn desmos_round_check(pos: vec2f, index: u32) -> f32 {
     //   p_umbra  = 1 lontano dalla chiusura → 0 sulla punta
     let closed = r_sun > r_body;
     let t_close = select(1.0e9, r_body * d / max(r_sun - r_body, 0.0001), closed);
-    let taper_t = clamp(t_close * 0.15, 20.0, 200.0);
-    let p_umbra = smoothstep(0.0, 1.0, clamp((t_close - t) / taper_t, 0.0, 1.0));
+    // v0.14.224: NIENTE dissolvenza prima della punta. Fino alla 223 `p_umbra`
+    // scendeva a 0 negli ultimi `taper_t` unita' PRIMA di t_close (15% di
+    // t_close = 24 u per Rocky): il nero si fermava 24 unita' prima della
+    // croce e il cono sembrava TRONCATO. Ora l'umbra è nera fino all'apice
+    // (dove w_umbra -> 0 la chiude da sola) e il peso si azzera solo oltre.
+    let p_umbra = select(0.0, 1.0, t < t_close);
     let v_pen = select(shaped, clamp(p, 0.0, 1.0), flat_on > 0.5);
-    // Valore dell'umbra: nero pieno lontano, penombra sulla punta.
+    // Valore dell'umbra: nero pieno fino all'apice; oltre, penombra.
     let v_umbra = 1.0 * p_umbra + v_pen * (1.0 - p_umbra);
 
     if soft_w > 0.0001 {
@@ -197,7 +201,12 @@ fn desmos_round_check(pos: vec2f, index: u32) -> f32 {
         // era `min(wipe, w_umbra)`, che alla punta diventava 0 e lasciava il
         // bordo netto proprio lì.
         let w_umbra_eff = max(w_umbra, 0.0);
-        let inner = smoothstep(w_umbra_eff, w_umbra_eff + max(wipe, 0.0001), b);
+        // v0.14.224: vicino alla punta la rampa interna si STRINGE con l'umbra
+        // (min(wipe, w_umbra)). Con wipe fisso la punta dell'umbra diventava
+        // un mozzicone largo ~wipe (6.7 u per Rocky, ~30 px) e sembrava
+        // troncata: ora la rampa segue il cono e si chiude a punta.
+        let wipe_in = min(wipe, max(w_umbra_eff, 0.0001));
+        let inner = smoothstep(w_umbra_eff, w_umbra_eff + wipe_in, b);
         v = v_umbra * (1.0 - inner) + v * inner;
     }
 
