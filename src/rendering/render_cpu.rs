@@ -2209,6 +2209,26 @@ mod tests {
     ///   w_cone(t)  = r + t·r/d                      → giallo
     /// più la croce rossa dove l'umbra si chiude (t_close = r·d/(r_sun − r)).
     /// Stesse convenzioni del gizmo "Bordi" (rosso/giallo) del sandbox.
+    /// Stessa inquadratura di `rocky_intero_con_gizmo` ma SENZA gizmo.
+    #[test]
+    fn rocky_intero_senza_gizmo() {
+        let r_rocky = 50.0f32;
+        let rocky = [1000.0f32, 800.0];
+        let r_stella = 300.0f32;
+        let d = (rocky[0] * rocky[0] + rocky[1] * rocky[1]).sqrt();
+        let axis = [rocky[0] / d, rocky[1] / d];
+        let (w, h, ppm) = (1400usize, 1000usize, 2.2f32);
+        let centro = [rocky[0] + axis[0] * 60.0, rocky[1] + axis[1] * 60.0];
+
+        RAGGIO_CORPO.with(|c| c.set(r_rocky));
+        RAGGIO_STELLA_OVR.with(|c| c.set(r_stella));
+        let (buf, _sc, _lm) = render_scena_in(w, h, ppm, rocky, centro, LUCE_FADE);
+        RAGGIO_CORPO.with(|c| c.set(0.0));
+        RAGGIO_STELLA_OVR.with(|c| c.set(0.0));
+        let p = salva("rocky_intero_senza_gizmo.png", &buf, w, h);
+        println!("RENDER CPU: Rocky intero senza gizmo -> {}", p.display());
+    }
+
     /// Rocky tutto in frame (disco intero) con TUTTI i gizmo del gioco:
     /// giallo = bordo del cono (silhouette), rosso = bordo umbra + croce al P_intersect.
     #[test]
