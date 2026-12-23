@@ -163,71 +163,48 @@ fn desmos_round_check(pos: vec2f, index: u32) -> f32 {
     let p = config.penumbra_flat;
     let flat_on = step(1e-5, p);
     let shaped = pow(1.0 - x, config.penumbra_exp);
-    var v = select(shaped, clamp(p, 0.0, 1.0), flat_on > 0.5);
+    let v_pen = select(shaped, clamp(p, 0.0, 1.0), flat_on > 0.5);
 
-    // v0.14.192: PESO DELLA PUNTA, calcolato UNA volta e usato sia nel ramo
-    // laterale sia nel ramo dell'umbra. Prima l'umbra usciva con `return 1.0`
-    // secco e buttava via questo peso: la parte nera restava netta fino alla
-    // punta (croce rossa) mentre la sfocatura si fermava prima.
-    //   t_close  = r·d/(r_sun − r)  (infinito se il sole è più piccolo)
-    //   taper_t  = 15% di t_close, fra 20 e 200 unità
-    //   p_umbra  = 1 lontano dalla chiusura → 0 sulla punta
+    // v0.14.225: PUNTA ARROTONDATA. L'umbra si chiude in un cappuccio
+    // circolare di raggio rr = 2% del raggio del corpo (Rocky 1.0 u, Beta
+    // 4 u) tangente ai due lati del cono; la rampa `wipe` sfuma uniforme
+    // lungo tutto il cono, punta compresa (prima si stringeva con w_umbra:
+    // punta netta ma sfumatura diversa dal resto).
+    //   t_close = r·d/(r_sun − r)  (infinito se il sole è più piccolo)
+    //   t_c     = t_close − rr/sin(θ) = t_close − rr·t_close/r  (centro cappuccio)
+    //   d_in    = distanza (positiva dentro l'umbra) dal bordo:
+    //     t <= t_c → w_umbra − b ;  t > t_c → rr − |(t − t_c, b)|
     let closed = r_sun > r_body;
     let t_close = select(1.0e9, r_body * d / max(r_sun - r_body, 0.0001), closed);
-    // v0.14.224: NIENTE dissolvenza prima della punta. Fino alla 223 `p_umbra`
-    // scendeva a 0 negli ultimi `taper_t` unita' PRIMA di t_close (15% di
-    // t_close = 24 u per Rocky): il nero si fermava 24 unita' prima della
-    // croce e il cono sembrava TRONCATO. Ora l'umbra è nera fino all'apice
-    // (dove w_umbra -> 0 la chiude da sola) e il peso si azzera solo oltre.
-    let p_umbra = select(0.0, 1.0, t < t_close);
-    let v_pen = select(shaped, clamp(p, 0.0, 1.0), flat_on > 0.5);
-    // Valore dell'umbra: nero pieno fino all'apice; oltre, penombra.
-    let v_umbra = 1.0 * p_umbra + v_pen * (1.0 - p_umbra);
+    let rr = r_body * 0.02;
+    let sin_t = select(1.0, r_body / t_close, closed);
+    let t_c = t_close - rr / sin_t;
+    let d_in = select(
+        w_umbra - b,
+        rr - length(vec2f(t - t_c, b)),
+        t > t_c,
+    );
 
     if soft_w > 0.0001 {
-        // Bordo esterno: da `v` a 0 in `soft_w` unità, centrato su w_cone.
-        // La rampa sta DENTRO il cono: inizia a `wipe` unità dal bordo e
-        // finisce esattamente su w_cone (oltre, valore 0). Se la rampa
-        // partisse FUORI dal cono (soft_w > wipe) allargherebbe il cono:
-        // osservato a soft=1 il velo arrivava a b=250 con w_cone=240.
-        // Il clamp finale a `band*0.5` impedisce che le due rampe si
-        // sovrappongano oltre metà banda anche a soft=1.
+        // Bordo esterno: la rampa sta dentro il cono e finisce su w_cone.
+        // Il clamp a `band*0.5` impedisce che le due rampe si sovrappongano
+        // oltre metà banda anche a soft=1.
         let wipe = min(soft_w, band * 0.5);
         let outer = 1.0 - smoothstep(w_cone - wipe, w_cone, b);
-        v = v * outer;
-        // Bordo interno: dall'umbra alla penombra in `wipe` unità.
-        // Usa `v_umbra` (1.0 già pesato dalla distanza alla punta) e un
-        // rientro laterale la cui larghezza NON si azzera dove serve: prima
-        // era `min(wipe, w_umbra)`, che alla punta diventava 0 e lasciava il
-        // bordo netto proprio lì.
-        let w_umbra_eff = max(w_umbra, 0.0);
-        // v0.14.224: vicino alla punta la rampa interna si STRINGE con l'umbra
-        // (min(wipe, w_umbra)). Con wipe fisso la punta dell'umbra diventava
-        // un mozzicone largo ~wipe (6.7 u per Rocky, ~30 px) e sembrava
-        // troncata: ora la rampa segue il cono e si chiude a punta.
-        let wipe_in = min(wipe, max(w_umbra_eff, 0.0001));
-        let inner = smoothstep(w_umbra_eff, w_umbra_eff + wipe_in, b);
-        v = v_umbra * (1.0 - inner) + v * inner;
-    }
-
-    // Umbria: la zona NERA. v0.14.192 — qui c'era `return 1.0` secco, e questo
-    // ANNULLAVA tutta la sfumatura: lo screenshot a bordi attivi mostrava la
-    // parte nera arrivare netta fino alla punta (croce rossa) mentre la
-    // sfocatura si fermava prima, perché il peso `p_umbra` calcolato sopra
-    // veniva buttato via da questo ramo.
-    // Ora l'umbra usa `v_umbra` (1.0 pesato, che decade verso la penombra
-    // quando ci si avvicina a `t_close`) e il rientro laterale `inner`.
-    // Fuori dalla zona umbra resta il valore `v` della penombra.
-    if w_umbra > 0.0 && b <= w_umbra {
-        if soft_w > 0.0001 {
-            return v_umbra;
+        // k = 0 dentro l'umbra (nero pieno) → 1 fuori di `wipe` (penombra).
+        let k = smoothstep(0.0, 1.0, clamp(-d_in / max(wipe, 0.0001), 0.0, 1.0));
+        if b >= w_cone {
+            return 0.0;
         }
+        return clamp(1.0 * (1.0 - k) + v_pen * outer * k, 0.0, 1.0);
+    }
+    if w_umbra > 0.0 && b <= w_umbra {
         return 1.0;
     }
     if b >= w_cone {
         return 0.0;
     }
-    return v;
+    return v_pen;
 }
 // @@SHADOW_V2_END
 

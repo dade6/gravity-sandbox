@@ -1030,38 +1030,33 @@ mod tests {
             body.contains("1.0 - smoothstep(w_cone - wipe, w_cone, b)"),
             "rampa esterna: deve partire dentro il cono e finire sul bordo"
         );
+        // v0.14.225: punta ARROTONDATA — l'umbra si chiude in un cappuccio
+        // circolare di raggio rr = 2% di r_body; d_in è la distanza dal bordo
+        // (w_umbra - b lungo i lati, rr - |(t - t_c, b)| nel cappuccio) e la
+        // rampa `k` sfuma uniforme (wipe) dal nero alla penombra.
         assert!(
-            body.contains("let wipe_in = min(wipe, max(w_umbra_eff, 0.0001));"),
-            "v0.14.224: la rampa interna si stringe con l'umbra vicino alla punta"
+            body.contains("let rr = r_body * 0.02;"),
+            "raggio del cappuccio della punta = 2% di r_body"
         );
         assert!(
-            body.contains("smoothstep(w_umbra_eff, w_umbra_eff + wipe_in, b)"),
-            "rampa interna: deve partire dal bordo dell'umbra, non prima"
+            body.contains("rr - length(vec2f(t - t_c, b)),"),
+            "d_in nel cappuccio: rr - distanza dal centro del cappuccio"
         );
-        // v0.14.191: la punta non deve essere TRONCATA. Il peso `p_umbra`
-        // spegne l'umbra gradualmente negli ultimi `taper_t` unità prima
-        // della chiusura. Senza, il valore salta 1.0 -> penombra in un pixel
-        // (misurato 0.550 sull'asse) e si vede il taglio netto alla punta.
-        // v0.14.224: il peso della punta NON deve spegnere l'umbra prima
-        // dell'apice (rocky: 24 u prima della croce -> cono troncato).
         assert!(
-            body.contains("let p_umbra = select(0.0, 1.0, t < t_close);"),
-            "p_umbra: nero pieno fino a t_close, zero solo oltre la punta"
+            body.contains("let k = smoothstep(0.0, 1.0, clamp(-d_in / max(wipe, 0.0001), 0.0, 1.0));"),
+            "rampa interna: k=0 dentro l'umbra, 1 a `wipe` dal bordo"
+        );
+        assert!(
+            body.contains("return clamp(1.0 * (1.0 - k) + v_pen * outer * k, 0.0, 1.0);"),
+            "l'umbra deve restituire il valore PESATO (nero -> penombra con k)"
+        );
+        assert!(
+            !code_only.contains("wipe_in") && !code_only.contains("p_umbra"),
+            "wipe_in/p_umbra sono stati sostituiti da d_in/k nella 225"
         );
         assert!(
             !code_only.contains("taper_t"),
             "taper_t non deve più comparire: era la dissolvenza pre-punta"
-        );
-        // v0.14.192: il ramo dell'umbra NON deve più uscire con `return 1.0`
-        // secco quando la sfumatura è attiva: buttava via `v_umbra` e la parte
-        // nera arrivava netta fino alla punta.
-        assert!(
-            body.contains("return v_umbra;"),
-            "l'umbra deve restituire il valore PESATO: `return 1.0` annulla la sfumatura"
-        );
-        assert!(
-            body.contains("let v_umbra = 1.0 * p_umbra + v_pen * (1.0 - p_umbra);"),
-            "v_umbra deve mescolare nero pieno e penombra in base al peso"
         );
         assert!(
             body.contains("let t_close = select(1.0e9, r_body * d / max(r_sun - r_body, 0.0001), closed);"),

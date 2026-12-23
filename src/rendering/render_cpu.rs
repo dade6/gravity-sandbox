@@ -523,67 +523,42 @@ mod tests {
             shaped
         };
 
-        // peso della punta
+        // v0.14.225: PUNTA ARROTONDATA — l'umbra finisce in un cappuccio
+        // circolare di raggio rr = 2% del raggio del corpo (Rocky 1.0 u,
+        // Beta 4 u) tangente ai due lati del cono; la rampa `wipe` sfuma
+        // uniforme lungo tutto il cono, punta compresa (prima la rampa si
+        // stringeva con w_umbra: punta netta ma sfumatura diversa).
+        //   d_in = distanza (positiva dentro l'umbra) dal bordo:
+        //     t <= t_c  → w_umbra - b          (lungo i lati)
+        //     t >  t_c  → rr - |(t - t_c, b)|  (cappuccio)
         let closed = r_sun > r_body;
         let t_close = crate::systems::shadow_gizmos::umbra_closing_distance(r_body, r_sun, d)
             .unwrap_or(1.0e9);
-        // v0.14.224: niente dissolvenza prima della punta (vedi shader).
-        let _taper_t = clampf(t_close * 0.15, 20.0, 200.0);
-        let p_umbra = if t < t_close { 1.0 } else { 0.0 };
-        let v_pen = if flat_on > 0.5 {
-            clampf(p, 0.0, 1.0)
+        let rr = r_body * 0.02;
+        let sin_t = if closed { r_body / t_close } else { 1.0 };
+        let t_c = t_close - rr / sin_t;
+        let d_in = if t <= t_c {
+            w_umbra - b
         } else {
-            shaped
+            rr - ((t - t_c) * (t - t_c) + b * b).sqrt()
         };
-        let v_umbra = 1.0 * p_umbra + v_pen * (1.0 - p_umbra);
-
-        // --- variante 3: punta ARROTONDATA (cappuccio di raggio RR centrato
-        // sull'asse, tangente ai due lati del cono). Il campo dentro/sotto e'
-        // la distanza dal bordo (w - b) lungo i lati e (RR - dist) nel
-        // cappuccio; la solita rampa `wipe` sfuma verso la penombra.
-        let variante = PUNTA_VARIANTE.with(|c| c.get());
-        if variante == 3 && closed {
-            let pend = r_body / ((t_close * t_close - r_body * r_body).max(1e-6)).sqrt();
-            let sin_t = pend / (1.0 + pend * pend).sqrt();
-            let rr = 4.0f32;
-            let t_c = t_close - rr / sin_t;
-            let d_in = if t <= t_c {
-                w_umbra - b
-            } else {
-                rr - ((t - t_c) * (t - t_c) + b * b).sqrt()
-            };
-            let wipe3 = (soft_w.min(band * 0.5)).max(0.0001);
-            let outer3 = 1.0 - smoothstep(w_cone - wipe3, w_cone, b);
-            let k = smoothstep(0.0, 1.0, (-d_in / wipe3).clamp(0.0, 1.0));
-            let val = 1.0 * (1.0 - k) + v_pen * outer3 * k;
-            return if b >= w_cone { 0.0 } else { clampf(val, 0.0, 1.0) };
-        }
-
-        let mut v = v_base;
+        let v_pen = v_base;
         if soft_w > 0.0001 {
             let wipe = soft_w.min(band * 0.5);
             let outer = 1.0 - smoothstep(w_cone - wipe, w_cone, b);
-            v *= outer;
-            let w_umbra_eff = w_umbra.max(0.0);
-            let wipe_in = if variante == 2 {
-                wipe
-            } else {
-                wipe.min(w_umbra_eff.max(0.0001))
-            };
-            let inner = smoothstep(w_umbra_eff, w_umbra_eff + wipe_in, b);
-            v = v_umbra * (1.0 - inner) + v * inner;
-        }
-
-        if w_umbra > 0.0 && b <= w_umbra {
-            if soft_w > 0.0001 {
-                return v_umbra;
+            let k = smoothstep(0.0, 1.0, (-d_in / wipe.max(0.0001)).clamp(0.0, 1.0));
+            if b >= w_cone {
+                return 0.0;
             }
+            return clampf((1.0 - k) + v_pen * outer * k, 0.0, 1.0);
+        }
+        if w_umbra > 0.0 && b <= w_umbra {
             return 1.0;
         }
         if b >= w_cone {
             return 0.0;
         }
-        v
+        v_pen
     }
 
     // =====================================================================
@@ -936,14 +911,6 @@ mod tests {
             }
         }
         out
-    }
-
-    thread_local! {
-        /// Variante dimostrativa della PUNTA dell'umbra (solo CPU/prova):
-        /// 0 = comportamento v0.14.224 (wipe_in = min(wipe, w_umbra)),
-        /// 2 = rampa fissa (sfumatura uniforme, punta troncata a t_close),
-        /// 3 = rampa fissa + punta ARROTONDATA (cappuccio circolare r=4 u).
-        static PUNTA_VARIANTE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     }
 
     thread_local! {
@@ -2243,58 +2210,6 @@ mod tests {
     ///   w_cone(t)  = r + t·r/d                      → giallo
     /// più la croce rossa dove l'umbra si chiude (t_close = r·d/(r_sun − r)).
     /// Stesse convenzioni del gizmo "Bordi" (rosso/giallo) del sandbox.
-    /// Prove della punta del cono (0 = v0.14.224 attuale, 2 = rampa fissa,
-    /// 3 = punta arrotondata), stessa inquadratura di `rocky_intero_con_gizmo`
-    /// e CON i gizmo (gialli cono + rossi umbra e croce) per confronto.
-    #[test]
-    fn punta_varianti_prova() {
-        use bevy::math::Vec2;
-        let r_rocky = 50.0f32;
-        let rocky = [1000.0f32, 800.0];
-        let r_stella = 300.0f32;
-        let r_sun = r_stella * 1.5;
-        let d = (rocky[0] * rocky[0] + rocky[1] * rocky[1]).sqrt();
-        let axis = [rocky[0] / d, rocky[1] / d];
-        let (w, h, ppm) = (1400usize, 1000usize, 2.2f32);
-        let centro = [rocky[0] + axis[0] * 60.0, rocky[1] + axis[1] * 60.0];
-
-        let px = |p: Vec2| -> [f32; 2] {
-            [
-                (p.x - centro[0]) * ppm + w as f32 / 2.0,
-                h as f32 / 2.0 - (p.y - centro[1]) * ppm,
-            ]
-        };
-        let (gialli, rossi) = crate::systems::shadow_gizmos::cone_gizmo_segments(
-            Vec2::new(rocky[0], rocky[1]),
-            r_rocky,
-            Vec2::ZERO,
-            r_sun,
-            3000.0,
-        );
-
-        for (variante, nome) in [
-            (0u8, "rocky_v0_attuale_gizmo.png"),
-            (2u8, "rocky_v2_rampa_fissa_gizmo.png"),
-            (3u8, "rocky_v3_punta_arrotondata_gizmo.png"),
-        ] {
-            PUNTA_VARIANTE.with(|c| c.set(variante));
-            RAGGIO_CORPO.with(|c| c.set(r_rocky));
-            RAGGIO_STELLA_OVR.with(|c| c.set(r_stella));
-            let (mut buf, _sc, _lm) = render_scena_in(w, h, ppm, rocky, centro, LUCE_FADE);
-            RAGGIO_CORPO.with(|c| c.set(0.0));
-            RAGGIO_STELLA_OVR.with(|c| c.set(0.0));
-            PUNTA_VARIANTE.with(|c| c.set(0));
-            for &(a, b) in &gialli {
-                traccia_retta(&mut buf, w, h, px(a), px(b), [255, 220, 60]);
-            }
-            for &(a, b) in &rossi {
-                traccia_retta(&mut buf, w, h, px(a), px(b), [255, 50, 50]);
-            }
-            let p = salva(nome, &buf, w, h);
-            println!("RENDER CPU: variante {variante} con gizmo -> {}", p.display());
-        }
-    }
-
     /// Stessa inquadratura di `rocky_intero_con_gizmo` ma SENZA gizmo.
     #[test]
     fn rocky_intero_senza_gizmo() {
@@ -2692,7 +2607,11 @@ mod tests {
             };
             let t_close = crate::systems::shadow_gizmos::umbra_closing_distance(r_body, r_sun, d)
                 .expect("umbra convergente");
-            for frac in [0.5f32, 0.8, 0.9, 0.97, 0.995] {
+            // v0.14.225: punta arrotondata, cappuccio rr = 2% di r_body
+            // (t_c = t_close - rr/sin_t = t_close - rr*t_close/r).
+            let rr = r_body * 0.02;
+            let t_c = t_close - rr * t_close / r_body;
+            for frac in [0.5f32, 0.8, 0.9, 0.97] {
                 let t = t_close * frac;
                 let v = desmos_round_check(world_at(t, 0.0), &occ, &luce);
                 assert!(
@@ -2700,10 +2619,17 @@ mod tests {
                     "{nome}: a t={t:.1} ({frac} di t_close={t_close:.1}) l'asse deve essere nero pieno, got {v}"
                 );
             }
-            // appena oltre la punta l'umbra sparisce (resta la penombra)
-            let v_after = desmos_round_check(world_at(t_close * 1.05, 0.0), &occ, &luce);
+            // fino alla punta del cappuccio (t_c + rr) l'asse è ancora nero
+            let v_tip = desmos_round_check(world_at(t_c + rr - 0.01, 0.0), &occ, &luce);
             assert!(
-                v_after < 0.6,
+                v_tip > 0.999,
+                "{nome}: alla punta del cappuccio (t={:.1}) l'asse deve essere nero, got {v_tip}",
+                t_c + rr
+            );
+            // oltre (t_close + 1) l'umbra è finita: resta la penombra
+            let v_after = desmos_round_check(world_at(t_close + 1.0, 0.0), &occ, &luce);
+            assert!(
+                v_after < 0.9,
                 "{nome}: oltre la punta l'umbra deve sparire, got {v_after}"
             );
         }
